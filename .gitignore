@@ -1,0 +1,30 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+.env
+
+data/vector_store/*
+!data/vector_store/.gitkeep
+data/documents/*
+!data/documents/.gitkeep
+!data/documents/test_data.csv
+!data/documents/project_notes.md
+!data/documents/rag_demo.md
+!data/documents/rag_demo_paper.pdf
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/.last_session_id
+
+# Per-run scratch data (isolated SQLite DB + throwaway FAISS index) is
+# regenerable and excluded. The durable baseline files that live directly
+# under evaluation_results/ (e.g. run_<timestamp>.json, latest_summary.json)
+# are NOT ignored -- they're the recorded, git-commit-tagged reproducibility
+# record documented in docs/evaluation.md and must be committed.
+evaluation_results/_eval_run_data_*/
+
+.DS_Store

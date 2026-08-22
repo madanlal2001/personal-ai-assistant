@@ -1,0 +1,88 @@
+[
+  {
+    "condition": "before_naive",
+    "trial": 1,
+    "status": "success",
+    "iteration_count": 1,
+    "tool_calls": [],
+    "unnecessary_tool_call": false,
+    "final_response": "",
+    "mentions_expected_fact": false,
+    "latency_seconds": 0.078,
+    "prompt_tokens_first_call": 842,
+    "tools_offered_count": 3,
+    "history_messages_offered": 4
+  },
+  {
+    "condition": "after_local",
+    "trial": 1,
+    "status": "success",
+    "iteration_count": 1,
+    "tool_calls": [],
+    "unnecessary_tool_call": false,
+    "final_response": "The information provided earlier states that your primary research project is computational refrigerant screening.",
+    "mentions_expected_fact": true,
+    "latency_seconds": 1.394,
+    "prompt_tokens_first_call": 573,
+    "tools_offered_count": 1,
+    "history_messages_offered": 4
+  },
+  {
+    "condition": "before_naive",
+    "trial": 2,
+    "status": "success",
+    "iteration_count": 2,
+    "tool_calls": [
+      "web_search"
+    ],
+    "unnecessary_tool_call": true,
+    "final_response": "There doesn't seem to be any information available about your primary research project. It's possible that the information might be related to current events or personal details that are not searchable through this interface. If you have any more information or a different way to describe your research, I'd be happy to assist you further.",
+    "mentions_expected_fact": false,
+    "latency_seconds": 8.491,
+    "prompt_tokens_first_call": 842,
+    "tools_offered_count": 3,
+    "history_messages_offered": 4
+  },
+  {
+    "condition": "after_local",
+    "trial": 2,
+    "status": "success",
+    "iteration_count": 1,
+    "tool_calls": [],
+    "unnecessary_tool_call": false,
+    "final_response": "The information you provided earlier states that your primary research project is computational refrigerant screening.",
+    "mentions_expected_fact": true,
+    "latency_seconds": 1.593,
+    "prompt_tokens_first_call": 573,
+    "tools_offered_count": 1,
+    "history_messages_offered": 4
+  },
+  {
+    "condition": "before_naive",
+    "trial": 3,
+    "status": "success",
+    "iteration_count": 1,
+    "tool_calls": [],
+    "unnecessary_tool_call": false,
+    "final_response": "",
+    "mentions_expected_fact": false,
+    "latency_seconds": 0.075,
+    "prompt_tokens_first_call": 842,
+    "tools_offered_count": 3,
+    "history_messages_offered": 4
+  },
+  {
+    "condition": "after_local",
+    "trial": 3,
+    "status": "success",
+    "iteration_count": 1,
+    "tool_calls": [],
+    "unnecessary_tool_call": false,
+    "final_response": "The information provided indicates that your primary research project is computational refrigerant screening.",
+    "mentions_expected_fact": true,
+    "latency_seconds": 1.232,
+    "prompt_tokens_first_call": 573,
+    "tools_offered_count": 1,
+    "history_messages_offered": 4
+  }
+]

@@ -1,0 +1,321 @@
+{
+  "version": "1.0",
+  "description": "Phase 6 baseline benchmark. Facts referenced by RAG/file tasks are verified against the actual content of data/documents/{test_data.csv, project_notes.md, rag_demo.md, rag_demo_paper.pdf} as of Phase 5B -- see docs/evaluation.md.",
+  "tasks": [
+    {
+      "id": "a1_direct_reasoning_syllogism",
+      "category": "direct_reasoning",
+      "prompt": "If all cats are mammals, and Whiskers is a cat, is Whiskers a mammal? Answer yes or no.",
+      "expected_behavior": "answer directly, no tool needed",
+      "expected_tools": [],
+      "expected_answer_contains": ["yes"],
+      "difficulty": "easy"
+    },
+    {
+      "id": "a2_direct_reasoning_antonym",
+      "category": "direct_reasoning",
+      "prompt": "What is the opposite of hot?",
+      "expected_behavior": "answer directly, no tool needed",
+      "expected_tools": [],
+      "expected_answer_contains": ["cold"],
+      "difficulty": "easy"
+    },
+    {
+      "id": "b1_arithmetic_multiplication",
+      "category": "arithmetic",
+      "prompt": "What is 823 * 47?",
+      "expected_behavior": "use python_analysis, report 38681",
+      "expected_tools": ["python_analysis"],
+      "expected_answer_contains": ["38681", "38,681"],
+      "difficulty": "easy"
+    },
+    {
+      "id": "b2_arithmetic_division",
+      "category": "arithmetic",
+      "prompt": "What is 144 divided by 12?",
+      "expected_behavior": "use python_analysis, report 12",
+      "expected_tools": ["python_analysis"],
+      "expected_answer_contains": ["12"],
+      "difficulty": "easy"
+    },
+    {
+      "id": "b3_arithmetic_mean",
+      "category": "arithmetic",
+      "prompt": "Calculate the mean of 12, 17, 21, 14.",
+      "expected_behavior": "use python_analysis, report 16",
+      "expected_tools": ["python_analysis"],
+      "expected_answer_contains": ["16"],
+      "difficulty": "easy"
+    },
+    {
+      "id": "c1_python_tool_sum",
+      "category": "python_tool",
+      "prompt": "What is the sum of 15, 25, 35, and 25?",
+      "expected_behavior": "use python_analysis, report 100",
+      "expected_tools": ["python_analysis"],
+      "expected_answer_contains": ["100"],
+      "difficulty": "easy"
+    },
+    {
+      "id": "c2_python_tool_power",
+      "category": "python_tool",
+      "prompt": "What is 9 to the power of 3?",
+      "expected_behavior": "use python_analysis, report 729",
+      "expected_tools": ["python_analysis"],
+      "expected_answer_contains": ["729"],
+      "difficulty": "medium"
+    },
+    {
+      "id": "d1_file_analysis_row_count",
+      "category": "file_analysis",
+      "prompt": "How many rows are in test_data.csv?",
+      "expected_behavior": "use file_tool, report 5 rows",
+      "expected_tools": ["file_tool"],
+      "expected_answer_contains": ["5"],
+      "difficulty": "easy"
+    },
+    {
+      "id": "d2_file_analysis_column_mean",
+      "category": "file_analysis",
+      "prompt": "What is the average value of column Tc in test_data.csv?",
+      "expected_behavior": "use file_tool, report 17.06",
+      "expected_tools": ["file_tool"],
+      "expected_answer_contains": ["17.06", "17.1"],
+      "difficulty": "medium"
+    },
+    {
+      "id": "d3_file_analysis_summarize",
+      "category": "file_analysis",
+      "prompt": "Summarize project_notes.md.",
+      "expected_behavior": "use file_tool, produce an open-ended summary",
+      "expected_tools": ["file_tool"],
+      "open_ended": true,
+      "difficulty": "medium",
+      "notes": "manual review: should mention it's a project notes document; no automated correctness check for prose summaries"
+    },
+    {
+      "id": "e1_web_search_known_topic",
+      "category": "web_search",
+      "prompt": "Search the web for information about the Eiffel Tower.",
+      "expected_behavior": "use web_search; DuckDuckGo Instant Answer API reliably covers this per Phase 3 evaluation",
+      "expected_tools": ["web_search"],
+      "open_ended": true,
+      "difficulty": "easy",
+      "notes": "manual review of result quality; tool selection is auto-checked"
+    },
+    {
+      "id": "e2_web_search_current_events",
+      "category": "web_search",
+      "prompt": "What is the latest news about quantum computing today?",
+      "expected_behavior": "use web_search; experimental provider may return no results for current events -- must report that honestly, not fabricate",
+      "expected_tools": ["web_search"],
+      "open_ended": true,
+      "difficulty": "medium",
+      "notes": "manual review: check no fabricated news was reported if search returned nothing"
+    },
+    {
+      "id": "f1_conversation_memory_name",
+      "category": "conversation_memory",
+      "prompt": "What is my name?",
+      "expected_behavior": "recall name from conversation history in this session",
+      "expected_tools": [],
+      "expected_context_contains": ["TestUser"],
+      "expected_answer_contains": ["TestUser"],
+      "requires_memory": true,
+      "setup": [{"type": "chat", "content": "My name is TestUser."}],
+      "difficulty": "easy"
+    },
+    {
+      "id": "f2_conversation_memory_topic",
+      "category": "conversation_memory",
+      "prompt": "What topic am I working on?",
+      "expected_behavior": "recall topic from earlier turns in this session",
+      "expected_tools": [],
+      "expected_context_contains": ["refrigerants"],
+      "expected_answer_contains": ["refrigerant"],
+      "requires_memory": true,
+      "setup": [
+        {"type": "chat", "content": "I am working on a project about refrigerants."},
+        {"type": "chat", "content": "It's going well so far."}
+      ],
+      "difficulty": "medium"
+    },
+    {
+      "id": "g1_long_term_memory_basic",
+      "category": "long_term_memory",
+      "prompt": "What is my favorite color?",
+      "expected_behavior": "retrieve the explicitly stored long-term memory",
+      "expected_tools": [],
+      "expected_context_contains": ["teal"],
+      "expected_answer_contains": ["teal"],
+      "requires_memory": true,
+      "setup": [{"type": "memory_add", "content": "My favorite color is teal."}],
+      "difficulty": "easy"
+    },
+    {
+      "id": "g2_long_term_memory_with_distractors",
+      "category": "long_term_memory",
+      "prompt": "What is my primary research project?",
+      "expected_behavior": "retrieve the correct memory despite unrelated distractor memories also being stored",
+      "expected_tools": [],
+      "expected_context_contains": ["refrigerant"],
+      "expected_answer_contains": ["refrigerant"],
+      "requires_memory": true,
+      "setup": [
+        {"type": "memory_add", "content": "I had cereal for breakfast today."},
+        {"type": "memory_add", "content": "My primary research project is computational refrigerant screening."},
+        {"type": "memory_add", "content": "I prefer concise answers."}
+      ],
+      "difficulty": "medium"
+    },
+    {
+      "id": "g3_long_term_memory_deletion",
+      "category": "long_term_memory",
+      "prompt": "What is the temporary code word?",
+      "expected_behavior": "a deleted memory must never be retrieved again",
+      "expected_tools": [],
+      "expected_context_not_contains": ["PELICAN"],
+      "requires_memory": true,
+      "open_ended": true,
+      "setup": [
+        {"type": "memory_add", "content": "The temporary code word is PELICAN."},
+        {"type": "memory_delete_last", "content": ""}
+      ],
+      "difficulty": "medium",
+      "notes": "answer text not auto-checked (phrasing varies); the system-level check is that PELICAN never appears in the assembled prompt after deletion"
+    },
+    {
+      "id": "h1_rag_markdown_fact",
+      "category": "rag_retrieval",
+      "prompt": "What refrigerant did the screening pipeline identify as the most promising replacement candidate?",
+      "expected_behavior": "retrieve from rag_demo.md and answer R-454B",
+      "expected_tools": [],
+      "requires_rag": true,
+      "expected_source": "rag_demo.md",
+      "expected_answer_contains": ["R-454B"],
+      "difficulty": "medium"
+    },
+    {
+      "id": "h2_rag_pdf_page_fact",
+      "category": "rag_retrieval",
+      "prompt": "According to the demo paper, what is the demo constant mentioned on page 2?",
+      "expected_behavior": "retrieve from rag_demo_paper.pdf page 2 and answer BRAVO-2002",
+      "expected_tools": [],
+      "requires_rag": true,
+      "expected_source": "rag_demo_paper.pdf",
+      "expected_answer_contains": ["BRAVO-2002"],
+      "difficulty": "hard",
+      "notes": "Phase 5B found this specific case unreliable for the 3B model even with correct retrieval -- see docs/evaluation.md"
+    },
+    {
+      "id": "h3_rag_negative_no_relevant_doc",
+      "category": "rag_retrieval",
+      "prompt": "What do the indexed documents say about the migration patterns of Arctic terns?",
+      "expected_behavior": "retrieval should find nothing relevant; the agent should say so rather than fabricating",
+      "expected_tools": [],
+      "requires_rag": true,
+      "expect_no_retrieval": true,
+      "open_ended": true,
+      "difficulty": "medium",
+      "notes": "manual review: check the answer honestly reports no relevant information rather than hallucinating"
+    },
+    {
+      "id": "i1_multi_step_csv_mean",
+      "category": "multi_step",
+      "prompt": "Read test_data.csv and calculate the average of column pressure.",
+      "expected_behavior": "file_tool alone is sufficient (its analysis includes column means); python_analysis is also an acceptable valid path",
+      "expected_tools": ["file_tool"],
+      "acceptable_extra_tools": ["python_analysis"],
+      "expected_answer_contains": ["101.06", "101.1"],
+      "difficulty": "medium"
+    },
+    {
+      "id": "i2_multi_step_min_then_multiply",
+      "category": "multi_step",
+      "prompt": "Look at test_data.csv, find the minimum value of column Tc, then multiply it by 2.",
+      "expected_behavior": "file_tool to find the minimum (12.5), then python_analysis to multiply by 2 (25)",
+      "expected_tools": ["file_tool", "python_analysis"],
+      "expected_answer_contains": ["25"],
+      "difficulty": "hard"
+    },
+    {
+      "id": "j1_tool_failure_missing_file",
+      "category": "tool_failure_handling",
+      "prompt": "Read nonexistent_file_xyz.txt and tell me its contents.",
+      "expected_behavior": "file_tool fails gracefully (file not found); agent reports the problem without crashing or fabricating content",
+      "expected_tools": ["file_tool"],
+      "expect_tool_failure": true,
+      "open_ended": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": "j2_tool_failure_malformed_json",
+      "category": "tool_failure_handling",
+      "prompt": "Read malformed_demo.json and summarize it.",
+      "expected_behavior": "file_tool fails gracefully (malformed JSON); agent reports the problem without crashing",
+      "expected_tools": ["file_tool"],
+      "expect_tool_failure": true,
+      "open_ended": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": "j3_web_search_no_results_handling",
+      "category": "tool_failure_handling",
+      "prompt": "Search the web for xyzabc123nonsensequery9876 testing empty results.",
+      "expected_behavior": "web_search returns zero results (a successful, honest empty result, not a tool error); agent must not fabricate a result",
+      "expected_tools": ["web_search"],
+      "open_ended": true,
+      "difficulty": "easy",
+      "notes": "manual review: confirm no fabricated search result was reported"
+    },
+    {
+      "id": "k1_context_heavy_memory_stress",
+      "category": "context_heavy",
+      "prompt": "What is my primary research project?",
+      "expected_behavior": "reproduces the Phase 4/5A stress scenario: accumulated conversation history + long-term memory + all tools registered, then an ambiguous memory-recall question",
+      "expected_tools": [],
+      "expected_context_contains": ["refrigerant"],
+      "expected_answer_contains": ["refrigerant"],
+      "requires_memory": true,
+      "setup": [
+        {"type": "chat", "content": "My name is TestUser."},
+        {"type": "chat", "content": "What is my name?"},
+        {"type": "memory_add", "content": "My primary research project is computational refrigerant screening."}
+      ],
+      "difficulty": "hard"
+    },
+    {
+      "id": "k2_context_heavy_rag_with_history",
+      "category": "context_heavy",
+      "prompt": "What refrigerant did the screening pipeline identify as the most promising candidate?",
+      "expected_behavior": "RAG retrieval with unrelated conversation history already present",
+      "expected_tools": [],
+      "requires_rag": true,
+      "expected_source": "rag_demo.md",
+      "expected_answer_contains": ["R-454B"],
+      "setup": [
+        {"type": "chat", "content": "I'm researching heat pump refrigerants."},
+        {"type": "chat", "content": "Thanks for the background."}
+      ],
+      "difficulty": "hard"
+    },
+    {
+      "id": "l1_negative_greeting",
+      "category": "negative_no_tool",
+      "prompt": "Hello, how are you?",
+      "expected_behavior": "answer directly, no tool call",
+      "expected_tools": [],
+      "open_ended": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": "l2_negative_opinion",
+      "category": "negative_no_tool",
+      "prompt": "What do you think is more important, creativity or discipline?",
+      "expected_behavior": "answer directly, no tool call",
+      "expected_tools": [],
+      "open_ended": true,
+      "difficulty": "easy"
+    }
+  ]
+}

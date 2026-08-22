@@ -1,94 +1,467 @@
-# Personal AI Assistant — Local Agentic AI System
+# Personal AI Assistant
 
-A **zero-cost, local-first AI assistant** built with Ollama, bounded tool use, persistent memory, local RAG, execution logging, and a reproducible evaluation framework.
+A zero-cost, local-first agentic AI assistant. It runs a local LLM via
+Ollama with real tool use (calculation, file analysis, web search),
+persistent conversation history and explicit long-term memory, and a
+fully local retrieval-augmented generation (RAG) pipeline over your own
+documents — backed by a reproducible evaluation framework, not just
+anecdotal demos. No OpenAI/Anthropic/Gemini, no cloud embeddings, no
+paid APIs anywhere in the pipeline.
 
-The system is designed as a modular agent platform rather than a simple chatbot: the core agent depends on interfaces for models, tools, memory, context management, logging, and retrieval, allowing individual components to be replaced without rewriting the agent itself.
+## Key Results
 
-> **V1.0.0 — stable baseline**
->
-> 309 automated tests · 29-task evaluation benchmark · 12 evaluation categories · local LLM inference · persistent memory · local RAG · tool execution
+Measured on the `qwen2.5:3b-instruct` baseline — local, CPU-only (no
+GPU), one complete evaluation run. See [Evaluation](#evaluation-phase-6)
+for full methodology, per-metric sample sizes, and the honest
+limitations behind these numbers (a single run is one sample, not a
+stable rate).
 
----
+| Metric | Result |
+|---|---|
+| Automated tests | 309 passing |
+| Evaluation benchmark | 29 tasks across 12 categories |
+| Tool-selection accuracy | 86.2% |
+| Memory retrieval correctness (system-level) | 100% |
+| RAG recall@1 | 100% |
+| RAG recall@k | 100% |
+| Crash/timeout rate | 0.0% |
+| Avg end-to-end latency | 13.4s |
 
 ## V1 Status
 
-The current V1 implementation includes:
+Currently implemented:
 
-- Local LLM inference through **Ollama**
-- Interface-based LLM provider abstraction
-- Bounded agent execution loop
-- Rule-based task categorization/model routing
-- Native LLM tool calling
-- Tool registry and input validation
-- Safe Python arithmetic/statistics analysis
-- Sandboxed text/CSV/JSON/Markdown file analysis
-- Experimental free web search
-- Persistent conversation history
-- Explicit long-term memory
-- SQLite execution logging
-- Deterministic context management
-- Local semantic RAG
-- Sentence-Transformer embeddings
-- Persistent FAISS vector search
-- TXT/MD/CSV/JSON/PDF document ingestion
-- Source-aware RAG context
-- Reproducible evaluation benchmark
-- Failure taxonomy and diagnostic agent state
-- Security boundaries and documented limitations
-- 309 automated tests
+- **Agent core** — execution loop with model routing, tool use, and
+  multi-iteration reasoning.
+- **Tools** — `python_analysis` (safe calculation/stats), `file_tool`
+  (sandboxed file analysis), `web_search` (experimental, DuckDuckGo).
+- **Persistent memory** — conversation history across sessions, plus
+  explicit, user-controlled long-term memory (SQLite).
+- **ContextManager** — deterministic, relevance-based assembly of
+  conversation/memory/tool context (no ML classification, no embeddings).
+- **Local RAG** — document ingestion (txt/md/csv/json/pdf), local
+  embeddings (`sentence-transformers`), FAISS vector search,
+  source-cited retrieval.
+- **Execution logging** — every agent run and tool call persisted for
+  auditability.
+- **Reproducible evaluation** — a 29-task benchmark against the real
+  production `Agent`, with a system-level vs. model-level correctness
+  split and an explicit failure taxonomy.
 
-The V1 is intentionally **local-first and zero-cost**. No OpenAI, Anthropic, Gemini, paid search API, cloud embedding API, or paid vector database is required.
+See [Development History](#development-history) below for how this was
+built in phases, and `docs/architecture.md` for the full architecture
+write-up and diagrams, `docs/evaluation.md` for the benchmark/metrics/
+methodology, and `docs/security.md` for the security boundaries that
+exist today.
 
----
+## Demo
 
-# Key Results
+A few representative CLI interactions — see the linked sections for
+full detail and the underlying implementation:
 
-The system was evaluated using the real production `Agent` and the local model `qwen2.5:3b-instruct` through Ollama.
+**Local RAG over your own documents** (see [RAG](#rag-phase-5b)):
+```
+you> /ingest .
+Documents ingested: 4 (7 chunks, embedded in 0.157s)
+
+you> What does project_notes.md say about the project lead?
+# -> retrieved via FAISS + local embeddings, answer cited by filename
+#    (never a fabricated source -- see "Source-aware" below)
+```
+
+**Tool use for real calculation, not a guess** (see [Tools](#tools-phase-3)):
+```
+you> What's 823 * 47?
+# -> routed to python_analysis, a safe AST-based evaluator (no eval(), no shell)
+```
+
+**Explicit, user-controlled long-term memory** (see [Memory](#memory-phase-4)):
+```
+you> /memory add I prefer concise answers.
+you> /memory list
+# -> nothing is ever remembered automatically; only /memory add or
+#    saying "Remember that ..." writes to long-term memory
+```
+
+## Stack
+
+- Python 3.13 (any 3.10+ should work)
+- [Ollama](https://ollama.com) running locally, serving a small local
+  instruct model
+- `sentence-transformers` + `faiss-cpu` + `pypdf` for local RAG (see below)
+- `requests` for HTTP calls (Ollama, DuckDuckGo)
+- `pytest` for unit tests
+- Standard library only for tools/memory/logging: `ast`, `csv`, `json`,
+  `statistics`, `sqlite3`
+
+## Architecture
+
+```
+CLI -> Agent -> ModelRouter -> LLMProvider (interface) -> OllamaProvider -> Ollama
+              -> ToolRegistry -> Tool (interface) -> PythonTool
+                                                    -> FileTool
+                                                    -> WebSearchTool -> WebSearchProvider (interface) -> FreeWebSearchProvider (DuckDuckGo)
+              -> MemoryStore (interface) -> SQLiteMemoryStore
+              -> ExecutionLogger (interface) -> SQLiteExecutionLogger
+              -> ContextManager (interface) -> LocalContextManager
+              -> Retriever (interface) -> LocalRetriever -> EmbeddingProvider (interface) -> LocalEmbeddingProvider
+                                                          -> VectorStore (interface) -> FAISSVectorStore
+                                                          -> RAGDocumentStore (SQLite)
+```
+
+The Agent depends only on interfaces — `ModelRouter`, `ToolRegistry`/
+`Tool`, `MemoryStore`, `ExecutionLogger`, `ContextManager`, `Retriever`
+— never on a concrete backend. Swapping the LLM backend, search backend,
+memory/log store, context-assembly strategy, or the embedding
+model/vector store means writing a new class that implements the
+relevant interface; no change to `Agent`, `ModelRouter`, or the CLI.
+Full write-up and diagrams: `docs/architecture.md`.
+
+```
+app/
+├── main.py                       # CLI: tools, memory, RAG ingestion, session resume
+├── config.py                      # env-based configuration
+├── core/
+│   ├── interfaces.py               # LLMProvider, Message, ModelResponse, ToolCall, ToolSpec
+│   ├── state.py                    # AgentState, AgentStatus, ToolExecutionRecord
+│   └── agent.py                    # Agent: execution loop + context + memory + RAG + logging + validation
+├── context/
+│   ├── base.py                     # ContextManager interface, AssembledContext
+│   └── local.py                    # LocalContextManager: relevance selection, prompt structure
+├── models/
+│   ├── base.py                     # ModelProviderError
+│   ├── router.py                   # ModelRouter, TaskCategory (rule-based, no ML)
+│   └── providers/
+│       └── ollama.py               # OllamaProvider(LLMProvider), incl. tool-call parsing
+├── tools/
+│   ├── base.py                     # Tool interface, ToolResult
+│   ├── registry.py                 # ToolRegistry
+│   ├── validation.py               # lightweight input_schema argument validation
+│   └── builtin/
+│       ├── python_tool.py           # PythonTool: safe AST-based expression evaluator
+│       ├── file_tool.py             # FileTool: sandboxed txt/md/csv/json analysis
+│       └── web_search.py            # WebSearchTool + WebSearchProvider + FreeWebSearchProvider
+├── memory/
+│   ├── base.py                     # MemoryStore interface, Session/StoredMessage/MemoryRecord
+│   └── sqlite_store.py             # SQLiteMemoryStore: sessions, messages, memories tables
+├── logs/
+│   ├── base.py                     # ExecutionLogger interface, AgentRunRecord/ToolExecutionLogRecord
+│   └── sqlite_logger.py            # SQLiteExecutionLogger: agent_runs, tool_executions tables
+├── rag/
+│   ├── base.py                     # DocumentLoader/EmbeddingProvider/VectorStore/Retriever interfaces
+│   ├── loaders.py                   # Text/Markdown/CSV/JSON/PDF loaders
+│   ├── chunker.py                   # deterministic character-based chunking
+│   ├── embeddings.py                # LocalEmbeddingProvider (sentence-transformers, CPU)
+│   ├── vector_store.py              # FAISSVectorStore (persistent)
+│   ├── document_store.py            # RAGDocumentStore (SQLite: chunk text + provenance)
+│   ├── retriever.py                 # LocalRetriever (threshold-filtered)
+│   └── ingest.py                    # DocumentIngestionService (/ingest, dedup via content hash)
+└── evaluation/
+    ├── benchmark.json               # 29 version-controlled tasks across 12 categories
+    ├── schema.py                    # BenchmarkTask, TaskResult, load_benchmark()
+    ├── scoring.py                   # deterministic scoring + failure taxonomy classifier
+    └── report.py                    # aggregate metrics + human-readable report
+
+scripts/
+├── context_experiment.py         # Phase 5A before/after measurement (real Ollama, real results)
+├── make_demo_pdf.py               # generates a small locally-built demo PDF (no download)
+└── run_evaluation.py              # Phase 6 benchmark runner (real Agent, real Ollama)
+```
+
+## Setup
+
+1. **Install Ollama** and make sure it's running.
+
+   If you have root/sudo, the standard installer is easiest:
+   ```
+   curl -fsSL https://ollama.com/install.sh | sh
+   ```
+
+   Without sudo, you can install into your home directory instead:
+   ```
+   curl -L https://ollama.com/download/ollama-linux-amd64.tar.zst -o /tmp/ollama.tar.zst
+   mkdir -p ~/.local/ollama
+   zstd -d -c /tmp/ollama.tar.zst | tar -xf - -C ~/.local/ollama
+   export PATH="$HOME/.local/ollama/bin:$PATH"
+   export OLLAMA_MODELS="$HOME/.local/ollama/models"
+   ollama serve &
+   ```
+
+2. **Pull a local model.** This project defaults to `qwen2.5:3b-instruct`
+   (~1.9GB, CPU-friendly, good instruction following and native
+   tool-call formatting for later phases):
+   ```
+   ollama pull qwen2.5:3b-instruct
+   ```
+   If your machine has less RAM or you want faster responses, any small
+   Ollama instruct model will work — just set `OLLAMA_MODEL` accordingly.
+
+3. **Install Python dependencies.** RAG pulls in `sentence-transformers`,
+   which depends on `torch`. **Install the CPU-only torch wheel first**,
+   or a plain `pip install` will pull PyTorch's default CUDA build —
+   over 1.5GB of NVIDIA libraries this project never uses (verified: this
+   happened during development on this machine, which has no GPU, and
+   was corrected by installing CPU-only torch explicitly):
+   ```
+   python3 -m venv .venv
+   .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+   .venv/bin/pip install -e ".[dev]"
+   ```
+   If you do have an NVIDIA GPU and want it used, skip the first `pip
+   install` line and let the default `torch` install instead.
+
+4. **Configure:**
+   ```
+   cp .env.example .env
+   # edit .env if your Ollama host/model differ from the defaults
+   ```
+
+## Run
+
+```
+.venv/bin/python -m app.main
+```
+
+**Index your documents first** if you want RAG to have anything to
+retrieve from:
+```
+.venv/bin/python -m app.main --ingest .          # index everything in data/documents/
+# or, from inside the chat REPL:
+you> /ingest .
+```
+
+## Test
+
+```
+.venv/bin/pytest
+```
+
+Unit tests mock all HTTP calls and use a fake embedding provider — they
+do not require Ollama or network. One test loads the real embedding
+model to prove `LocalEmbeddingProvider` genuinely works (~10-15s,
+accepted as the one deliberately real test in the suite).
+
+## Hardware notes
+
+Model selection should match your actual hardware, not the biggest model
+available. This project was developed and tested on an 8-core CPU with
+~21GB available RAM and **no dedicated GPU** (CPU-only inference). A 3B
+instruct model was chosen specifically to keep latency reasonable under
+those constraints — a larger model would run but respond noticeably
+slower. If you have a GPU, larger local models (7B+) will perform better
+and can be swapped in via `OLLAMA_MODEL` with no code changes.
+
+## Tools (Phase 3)
+
+- **`python_analysis`** — safe arithmetic/statistics via a restricted
+  AST-based evaluator. No `eval()`, no shell, no imports; not a sandbox.
+  See `docs/security.md` §1.
+- **`file_tool`** — reads/analyzes `.txt`/`.md`/`.csv`/`.json` files,
+  sandboxed to `data/documents/` (absolute paths and `..` traversal are
+  rejected). No PDF support here specifically — RAG's `PDFLoader` (below)
+  handles PDFs for retrieval, a different capability. See `docs/security.md` §2.
+- **`web_search`** — **experimental**, backed by DuckDuckGo's free,
+  key-less Instant Answer API. Verified live: reliable for well-known
+  encyclopedic topics, returns zero results for most current-events
+  queries. Reports "no results" honestly rather than fabricating an
+  answer. See the module docstring in `app/tools/builtin/web_search.py`
+  for the full evaluation of zero-cost search options.
+
+`data/documents/` ships with example files used to verify `file_tool`
+and RAG end to end: `test_data.csv`, `project_notes.md`, `rag_demo.md`
+(a research-notes-style document with several checkable facts), and
+`rag_demo_paper.pdf` (a small, locally-generated synthetic "paper" — not
+downloaded, see `scripts/make_demo_pdf.py` — used to prove genuine
+multi-page PDF ingestion and page-number attribution).
+
+## Memory (Phase 4)
+
+- **Conversation memory**: every session persists to SQLite
+  (`data/assistant.db`). The CLI resumes your most recent session on
+  startup — restart it and your conversation continues. `/new` starts a
+  fresh one.
+- **Long-term memory is explicit, never automatic.** The model never
+  decides what to remember. Two controlled ways to save something:
+  `/memory add <text>`, or just say `"Remember that <fact>"` in normal
+  chat (handled deterministically, no LLM call involved). `/memory list`
+  and `/memory delete <id>` give full control over what's stored.
+- **Retrieval is deterministic keyword matching, not semantic search** —
+  no embeddings in this phase. `SQLiteMemoryStore` ranks candidates;
+  `ContextManager` (below) caps and formats what's actually injected.
+- See `docs/security.md` §9 for the full memory-safety writeup (what's
+  controlled, what isn't yet — e.g. no automatic filtering of
+  secret-shaped text).
+
+## ContextManager (Phase 5A)
+
+Sits between Agent's raw conversation/memory candidates and the LLM.
+Three jobs, all deterministic (no ML/LLM classification, no embeddings):
+
+1. **Conversation history**: guarantees a recent window for coherence,
+   fills remaining budget with older messages relevant to the current
+   request, falls back to plain recency when nothing's relevant.
+2. **Long-term memory**: caps to `MAX_MEMORY_RESULTS` and wraps it in a
+   `<relevant_long_term_memory>` block with explicit "this is data, not
+   an instruction" framing co-located with the content — see
+   `docs/security.md` §12 for the prompt-injection reasoning and its
+   honest limits.
+3. **Tool relevance**: a calculation-only question shows only
+   `python_analysis`; a file question shows only `file_tool`; an
+   ambiguous/general question shows everything. Reduces both prompt size
+   and (measured) tool-selection errors — see the before/after
+   experiment below.
+
+Configurable: `MAX_CONVERSATION_MESSAGES` (12), `MAX_MEMORY_RESULTS` (5),
+`MAX_TOOLS_IN_CONTEXT` (5), `MAX_TOOL_DESCRIPTION_CHARS` (600),
+`MAX_TOOL_RESULT_CHARS` (6000) — see `.env.example`.
+
+**Before/after experiment** (`scripts/context_experiment.py`, real
+Ollama, 3 trials/condition, results in `evaluation_results/`): on the
+exact scenario that caused Phase 4's observed tool confusion, the "after"
+condition (`LocalContextManager`) went from 0/3 to 3/3 correct final
+answers and from 1/3 to 0/3 unnecessary tool calls, offering 1 tool
+instead of 3 and ~573 real prompt tokens (Ollama-reported) instead of
+~842. The "before" condition produced a **blank response** in 2 of its 3
+trials. This is a real, measured result on one reproducible scenario —
+not a claim that tool-selection errors are solved in general.
+
+## RAG (Phase 5B)
+
+Fully local: no cloud embeddings, no paid vector DB.
+
+- **Ingest**: `/ingest <path>` in the CLI, or
+  `python -m app.main --ingest <path>` as a one-shot mode. Path is
+  relative to `DOCUMENTS_DIR` (default `data/documents/`); a directory
+  ingests everything supported inside it. Reports documents/chunks
+  processed, embedding model, index location, and any errors.
+  Unchanged files (SHA-256 content hash) are skipped, not re-embedded.
+- **Supported formats**: `.txt`, `.md`, `.csv`, `.json` (embedded as
+  text — structured querying is `file_tool`'s job, not RAG's), and
+  `.pdf` (via `pypdf`, one section per page, real page numbers only —
+  never fabricated; a page with no extractable text contributes nothing).
+- **Local embeddings**: `sentence-transformers` with `all-MiniLM-L6-v2`
+  (~80MB, 384-dim, CPU-only) — configurable via `EMBEDDING_MODEL`.
+- **Vector search**: `FAISSVectorStore` (exact inner-product search,
+  L2-normalized vectors = cosine similarity), persisted to
+  `data/vector_store/faiss.index` and reloaded on restart — **verified**:
+  a fresh process recovered the exact vector count and document list a
+  prior process had indexed.
+- **Retrieval is threshold-filtered, not top-k-regardless-of-relevance**:
+  `RAG_SCORE_THRESHOLD` (default 0.3) — a query with nothing relevant
+  indexed retrieves nothing, rather than forcing in unrelated chunks.
+  This threshold is also what keeps RAG from being forced onto every
+  request: the Agent always calls the retriever, but an irrelevant query
+  (arithmetic, small talk) simply clears nothing above threshold. A
+  similarity score is a relevance signal, not a correctness guarantee —
+  never claimed otherwise.
+- **Source-aware, integrated through `ContextManager`, never bypassing
+  it**: retrieved passages appear in their own `<retrieved_documents>`
+  block, framed as untrusted reference material to cite, not obey (same
+  pattern as long-term memory — see `docs/security.md` §13), each with a
+  `Source: filename[, page N]` line the model is instructed to cite and
+  never fabricate a page number for.
+- **Real end-to-end results** (see `docs/architecture.md` for full
+  detail): ingestion of 4 real documents took 0.157s total and produced
+  7 chunks; retrieval latency averaged 6.8ms; the retriever correctly
+  found the right chunk (verified by inspecting the actual retrieved
+  text, not by trusting the model's answer) in every one of 3 direct
+  test queries — but the model's final answer was only correct in 1 of
+  those 3, the same small-model context-utilization limitation already
+  documented for memory, now also observed for RAG. Non-RAG questions
+  (arithmetic, current events) were unaffected and still routed to
+  `python_analysis`/`web_search` correctly.
+
+Configurable: `EMBEDDING_MODEL`, `RAG_INDEX_PATH`, `RAG_CHUNK_SIZE` (800),
+`RAG_CHUNK_OVERLAP` (100), `RAG_TOP_K` (4), `RAG_SCORE_THRESHOLD` (0.3),
+`RAG_MAX_DOCUMENT_SIZE_BYTES` (10MB), `DOCUMENTS_DIR` — see `.env.example`.
+
+## Execution logging (Phase 4)
+
+Every agent run and every tool call is persisted to SQLite
+(`agent_runs`, `tool_executions` tables) — model used, task category,
+status, iteration count, duration, and per-tool success/duration/error.
+Tool *output text* is deliberately not stored, only its size — see
+`docs/security.md` §10.
+
+## Evaluation (Phase 6)
+
+`scripts/run_evaluation.py` runs `app/evaluation/benchmark.json` (29
+tasks, 12 categories) against the real production `Agent` — same code
+path as the CLI, isolated SQLite/FAISS storage per run so results are
+reproducible. Full methodology, metric definitions, and the failure
+taxonomy: `docs/evaluation.md`.
+
+**Baseline run** (`qwen2.5:3b-instruct` via Ollama, one complete run —
+see `docs/evaluation.md`'s Known limitations on why one run, and treat
+individual task results as one sample, not a stable rate):
 
 | Metric | Result |
-|---|---:|
-| Automated tests | **309 passed** |
-| Evaluation tasks | **29** |
-| Evaluation categories | **12** |
-| Tool-selection accuracy | **86.2%** |
-| Overall success | **75.0%** (n=20) |
-| Memory retrieval correctness | **100%** (n=6) |
-| RAG recall@1 | **100%** (n=3) |
-| RAG recall@k | **100%** (n=4) |
-| RAG source correctness | **0%** (n=3) |
-| Tool execution success | **89.5%** (n=19) |
-| Crash/timeout error rate | **0.0%** (n=29) |
-| Average iterations | **1.66** |
-| Average end-to-end latency | **13.4 s** |
-| Average tool execution latency | **0.085 s** |
-| Average RAG retrieval latency | **0.41 s** |
+|---|---|
+| Overall success (deterministic + open-ended-but-checkable tasks) | 75.0% (n=20) |
+| Tool selection accuracy | 86.2% (n=29) |
+| Unnecessary tool-call rate | 10.3% (n=29) |
+| Tool execution success rate | 89.5% (n=19) — the only 2 failures were the *deliberate* failure-handling test cases |
+| Memory retrieval correctness (system-level) | **100%** (n=6) |
+| RAG retrieval recall@1 / recall@k (system-level) | **100%** / **100%** (n=3 / n=4) |
+| RAG source correctness (did the answer cite the filename?) | **0%** (n=3) |
+| Deterministic answer correctness | 79.0% (n=19) |
+| Error rate (crashes/timeouts) | 0.0% (n=29) |
+| Avg iterations / end-to-end latency | 1.66 / 13.4s |
+| Avg tool execution latency / RAG retrieval latency | 0.085s / 0.41s |
 
-These are **V1 baseline measurements on the tested CPU-only system**, not general claims about the underlying model.
+**The headline finding, confirmed formally**: the memory and RAG
+*systems* were correct 100% of the time they were checked — every
+expected memory and every expected document chunk was actually present
+in the assembled prompt. The model still gave a wrong or incomplete
+final answer in several of those same cases (e.g. calling an
+unnecessary `web_search` instead of reading a `<retrieved_documents>`
+block that already had the answer, or citing no source at all even when
+instructed to). This is the same pattern Phase 4/5A/5B found informally,
+now measured with a real number and a system-level check that isn't
+just "did the final answer look right."
 
-### Important evaluation finding
+Two other concrete failures worth naming: `d2` asked for a CSV column
+mean and the model skipped `file_tool` entirely, computing a wrong
+number via `python_analysis` instead of reading the real data. `a2`
+("what is the opposite of hot") answered based on a claimed web search
+that **never happened** (`actual_tools: []`) — a fabricated tool-use
+narrative, not a tool-use bug. Both are recorded and classified, not
+patched — Phase 6 is measurement only, no agent behavior was changed
+based on these results.
 
-One of the most useful findings was that **system correctness and model answer correctness are not the same thing**.
+Raw results: `evaluation_results/run_20260822T141602Z.json`. Summary:
+`evaluation_results/latest_summary.json`.
 
-The memory and RAG systems successfully retrieved and injected the expected information in the benchmark cases checked. However, the 3B model sometimes failed to use that context correctly.
+## What's not here yet
 
-For example:
+Optimizing the agent based on Phase 6's findings is deliberately not
+done this phase (see `docs/evaluation.md`). Long-term memory retrieval
+(as opposed to RAG document retrieval, which is now embedding-based)
+still has no embeddings/vector search, no automatic memory extraction,
+and can false-positive on common words (see `docs/architecture.md`).
+Conversation history outside the context window is dropped, not
+summarized. RAG has no total-index-size bound and no vector deletion on
+document update (old vectors stay in FAISS but are excluded from
+retrieval via a metadata filter — see `docs/security.md` §13). See
+`docs/architecture.md`'s Known limitations for the full honest detail,
+including real examples — for both memory and RAG — of this project's
+small local model not always using context it was correctly given, even
+with `ContextManager` in place.
 
-- RAG retrieved the correct document chunk, but the model called `web_search` instead of using the retrieved information.
-- Correct long-term memory was present in the prompt, but the model sometimes ignored it.
-- A CSV calculation task caused the model to skip `file_tool` and produce an incorrect value using `python_analysis`.
-- RAG source attribution was **0/3**, despite the underlying retrieval being correct.
+## Development History
 
-This distinction is explicitly measured in the evaluation framework rather than hidden behind final-answer accuracy.
+This was built incrementally, phase by phase, each one adding a
+verified capability on top of the last:
 
-See [`docs/evaluation.md`](docs/evaluation.md) for methodology, raw results, and the failure taxonomy.
-
----
-
-# Demo
-
-## Tool use
-
-```text
-you> What is 823 * 47?
-
-assistant> The product of 823 times 47 is 38,681.
+- **Phase 1** — basic chat loop.
+- **Phase 2** — agent core.
+- **Phase 3** — three real tools.
+- **Phase 4** — persistent conversation memory, controlled long-term
+  memory, and persistent execution logging.
+- **Phase 5A** — `ContextManager`.
+- **Phase 5B** — a fully local RAG pipeline.
+- **Phase 6** — a reproducible evaluation framework: a 29-task
+  benchmark run against the real production `Agent`, measuring system
+  behavior (tool selection, memory/RAG retrieval correctness)
+  *separately* from model answer correctness, with an explicit failure
+  taxonomy.

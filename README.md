@@ -1,21 +1,87 @@
-# Personal AI Assistant (V1 — Phase 6)
+# Personal AI Assistant
 
-A zero-cost, local-first personal AI assistant / agentic system. V1 runs
-entirely on local, open-source components — no OpenAI/Anthropic/Gemini,
-no cloud embeddings, no paid APIs anywhere in the pipeline.
+A zero-cost, local-first agentic AI assistant. It runs a local LLM via
+Ollama with real tool use (calculation, file analysis, web search),
+persistent conversation history and explicit long-term memory, and a
+fully local retrieval-augmented generation (RAG) pipeline over your own
+documents — backed by a reproducible evaluation framework, not just
+anecdotal demos. No OpenAI/Anthropic/Gemini, no cloud embeddings, no
+paid APIs anywhere in the pipeline.
 
-**Status: Phase 1 + 2 + 3 + 4 + 5A + 5B + 6.** Phase 1 gave a basic chat
-loop. Phase 2 added the agent core. Phase 3 added three real tools.
-Phase 4 added persistent conversation memory, controlled long-term
-memory, and persistent execution logging. Phase 5A added
-`ContextManager`. Phase 5B added a fully local RAG pipeline. Phase 6
-adds a reproducible evaluation framework — a 29-task benchmark run
-against the real production Agent, measuring system behavior (tool
-selection, memory/RAG retrieval correctness) *separately* from model
-answer correctness, with an explicit failure taxonomy. See
-`docs/architecture.md` for the full architecture write-up and diagrams,
-`docs/evaluation.md` for the benchmark/metrics/methodology, and
-`docs/security.md` for the security boundaries that exist today.
+## Key Results
+
+Measured on the `qwen2.5:3b-instruct` baseline — local, CPU-only (no
+GPU), one complete evaluation run. See [Evaluation](#evaluation-phase-6)
+for full methodology, per-metric sample sizes, and the honest
+limitations behind these numbers (a single run is one sample, not a
+stable rate).
+
+| Metric | Result |
+|---|---|
+| Automated tests | 309 passing |
+| Evaluation benchmark | 29 tasks across 12 categories |
+| Tool-selection accuracy | 86.2% |
+| Memory retrieval correctness (system-level) | 100% |
+| RAG recall@1 | 100% |
+| RAG recall@k | 100% |
+| Crash/timeout rate | 0.0% |
+| Avg end-to-end latency | 13.4s |
+
+## V1 Status
+
+Currently implemented:
+
+- **Agent core** — execution loop with model routing, tool use, and
+  multi-iteration reasoning.
+- **Tools** — `python_analysis` (safe calculation/stats), `file_tool`
+  (sandboxed file analysis), `web_search` (experimental, DuckDuckGo).
+- **Persistent memory** — conversation history across sessions, plus
+  explicit, user-controlled long-term memory (SQLite).
+- **ContextManager** — deterministic, relevance-based assembly of
+  conversation/memory/tool context (no ML classification, no embeddings).
+- **Local RAG** — document ingestion (txt/md/csv/json/pdf), local
+  embeddings (`sentence-transformers`), FAISS vector search,
+  source-cited retrieval.
+- **Execution logging** — every agent run and tool call persisted for
+  auditability.
+- **Reproducible evaluation** — a 29-task benchmark against the real
+  production `Agent`, with a system-level vs. model-level correctness
+  split and an explicit failure taxonomy.
+
+See [Development History](#development-history) below for how this was
+built in phases, and `docs/architecture.md` for the full architecture
+write-up and diagrams, `docs/evaluation.md` for the benchmark/metrics/
+methodology, and `docs/security.md` for the security boundaries that
+exist today.
+
+## Demo
+
+A few representative CLI interactions — see the linked sections for
+full detail and the underlying implementation:
+
+**Local RAG over your own documents** (see [RAG](#rag-phase-5b)):
+```
+you> /ingest .
+Documents ingested: 4 (7 chunks, embedded in 0.157s)
+
+you> What does project_notes.md say about the project lead?
+# -> retrieved via FAISS + local embeddings, answer cited by filename
+#    (never a fabricated source -- see "Source-aware" below)
+```
+
+**Tool use for real calculation, not a guess** (see [Tools](#tools-phase-3)):
+```
+you> What's 823 * 47?
+# -> routed to python_analysis, a safe AST-based evaluator (no eval(), no shell)
+```
+
+**Explicit, user-controlled long-term memory** (see [Memory](#memory-phase-4)):
+```
+you> /memory add I prefer concise answers.
+you> /memory list
+# -> nothing is ever remembered automatically; only /memory add or
+#    saying "Remember that ..." writes to long-term memory
+```
 
 ## Stack
 
@@ -381,3 +447,21 @@ retrieval via a metadata filter — see `docs/security.md` §13). See
 including real examples — for both memory and RAG — of this project's
 small local model not always using context it was correctly given, even
 with `ContextManager` in place.
+
+## Development History
+
+This was built incrementally, phase by phase, each one adding a
+verified capability on top of the last:
+
+- **Phase 1** — basic chat loop.
+- **Phase 2** — agent core.
+- **Phase 3** — three real tools.
+- **Phase 4** — persistent conversation memory, controlled long-term
+  memory, and persistent execution logging.
+- **Phase 5A** — `ContextManager`.
+- **Phase 5B** — a fully local RAG pipeline.
+- **Phase 6** — a reproducible evaluation framework: a 29-task
+  benchmark run against the real production `Agent`, measuring system
+  behavior (tool selection, memory/RAG retrieval correctness)
+  *separately* from model answer correctness, with an explicit failure
+  taxonomy.

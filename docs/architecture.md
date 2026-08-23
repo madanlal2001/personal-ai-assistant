@@ -298,13 +298,52 @@ retrieval-strategy-agnostic on purpose: a future semantic/vector
 implementation can satisfy the same interface without `Agent` changing.
 Phase 5A kept this algorithm unchanged by instruction; `ContextManager`
 (below) owns final capping/formatting/placement, not re-ranking — see
-its section for why that split. Known gap, found via a real Phase 5A
-test: common words like "my"/"is" can cause a spurious keyword-overlap
-match (an unrelated memory containing "My ... is ..." can score >0
-against a query like "What is my favorite color?") — no stopword
-filtering exists yet. Observed live and harmless in that instance (the
-model still answered correctly despite the extra, irrelevant memory in
-context) but a real limitation of pure word-overlap scoring.
+its section for why that split. **V1.1** fixed the previously-known gap
+where common words like "my"/"is" could cause a spurious keyword-overlap
+match: a small fixed stopword set is now excluded from overlap scoring
+(`_meaningful_words`, `app/memory/sqlite_store.py`).
+
+**V1.2** adds structured semantic metadata alongside this unchanged
+keyword-overlap retrieval, to fix a different, confirmed problem:
+`retrieve_memories` has no way to tell the LLM *who a fact is about* --
+a memory "My name is Madan." and a question "What is my friend's
+name?" would both surface via plain keyword overlap on "name", with
+nothing distinguishing the user's own identity from an unrelated
+question about someone else. Reproduced directly (not a hypothesis):
+the model answered "The name of your friend is Madan," conflating the
+two.
+
+- **Classification** (`app/memory/classifier.py`): a fact written via
+  `/memory add` or the "Remember that ..." trigger is classified,
+  deterministically (narrow regex, no LLM, no embeddings), into one of
+  `USER_IDENTITY`, `USER_ATTRIBUTE`, `PERSON_ENTITY`, `RELATIONSHIP`,
+  `GENERAL_PERSONAL_FACT`, or `UNKNOWN`. Deliberately conservative: a
+  relationship is only recognized from an explicit statement ("Rahil is
+  my friend"), never inferred from an unrelated mention ("Rahil called
+  me yesterday") -- the latter classifies as `UNKNOWN`, identical to
+  pre-V1.2 behavior. Result is stored as two new columns on the
+  existing `memories` table (`memory_type`, `structured_data` -- JSON),
+  not a new table; both are nullable and default to unset, so every
+  memory written before V1.2, or written directly through
+  `store_memory` without them (as `scripts/run_evaluation.py`'s
+  benchmark setup still does, deliberately, to keep Phase 6 evaluation
+  runs unaffected), behaves exactly as it did in V1.1.
+- **Deterministic resolution** (`app/memory/identity.py`): the same
+  "regex-recognize, resolve deterministically or fall through" pattern
+  as `app/status.py`, wired into `Agent.run()` right after the existing
+  "remember" trigger and before the LLM is ever called. Handles "what
+  is my name" / "who am I" (from `USER_IDENTITY`), "who is my `<role>`"
+  / "what is my `<role>`'s name" (from `RELATIONSHIP`, matched by role),
+  and "who is `<Name>`" (checked against both). Conflict policy for
+  contradictory identity facts ("My name is Madan." then later "My name
+  is Rahul.") is **newest explicit statement wins** -- the structured
+  lookups are newest-first by id, no vector similarity, no averaging.
+  Anything not confidently resolved returns `None` and falls through to
+  the normal LLM/keyword-retrieval path unchanged -- critically, this
+  includes genuinely unknown people ("Who is Rahil?" with no Rahil
+  memory), which already answered honestly before V1.2 and is
+  untouched by this module; it never asserts an entity is unknown, it
+  simply doesn't intercept the question.
 
 ### `ContextManager` (`app/context/base.py`) / `LocalContextManager` (`app/context/local.py`)
 

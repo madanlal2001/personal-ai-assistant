@@ -33,6 +33,7 @@ from app.core.agent import Agent
 from app.core.state import AgentStatus
 from app.logs.sqlite_logger import SQLiteExecutionLogger
 from app.memory.base import MemoryStore
+from app.memory.classifier import classify_memory_facts
 from app.memory.sqlite_store import SQLiteMemoryStore
 from app.models.providers.ollama import OllamaProvider
 from app.models.router import ModelRouter
@@ -149,7 +150,19 @@ SYSTEM_PROMPT = (
     "preferences, projects, relationships) that isn't actually there. If "
     "nothing relevant is present, say so plainly rather than guessing. General "
     "knowledge questions (facts about the world, not about the user) are fine "
-    "to answer from what you already know."
+    "to answer from what you already know.\n\n"
+    "\"The user\" always means the person you're currently talking to, in this "
+    "conversation. A memory like \"My name is X\" means X IS the user -- it is "
+    "not a separate person, and not automatically anyone's friend, colleague, "
+    "or relative. A name appearing in memory does not by itself make that name "
+    "a distinct person from the user or from anyone else mentioned -- read the "
+    "actual sentence. Only treat two names as being in a relationship (friend, "
+    "colleague, family, etc.) if a memory explicitly states that relationship "
+    "(\"X is my friend\") -- never assume one just because two names appear "
+    "near each other or in the same conversation. If someone is not mentioned "
+    "in memory or conversation history at all, say plainly that you don't have "
+    "information about them -- never invent who they might be or how they "
+    "might relate to the user."
 )
 
 HELP_TEXT = """\
@@ -158,9 +171,13 @@ Commands:
   /new                  start a new conversation session
   /history               show recent messages in the current session
   /memory                show memory command usage
-  /memory add <text>     save a fact to long-term memory
-  /memory list           list stored long-term memories
-  /memory delete <id>    delete a long-term memory by id
+  /memory add <text>     save a fact to long-term memory (a comma-separated
+                         compound fact like "your name is X, my name is Y,
+                         my friend name is Z" is split and saved as separate
+                         facts)
+  /memory list           list stored long-term memories (shown as #<id>)
+  /memory delete <id>    delete a long-term memory by id -- accepts either
+                         "/memory delete 3" or "/memory delete #3"
   /ingest <path>          index a file or directory (relative to data/documents/) for RAG
   /status                 show the active model, provider, and storage locations
   /time                   show the actual local system date/time
@@ -286,8 +303,20 @@ def _handle_memory_command(memory_store: MemoryStore, rest: str) -> None:
         if not text:
             print("usage: /memory add <text>")
             return
-        record = memory_store.store_memory(content=text, category="other", source="cli_explicit")
-        print(f"Saved memory #{record.id}: {record.content}")
+        # V1.2.1: a compound, comma-separated statement ("your name is
+        # X, my name is Y, my friend name is Z.") splits into
+        # independently-classified clauses, each saved as its own
+        # memory -- see app/memory/classifier.py's classify_memory_facts.
+        # A single-clause input behaves exactly as before (one record).
+        for clause in classify_memory_facts(text):
+            record = memory_store.store_memory(
+                content=clause.content,
+                category=clause.classified.category_label,
+                source="cli_explicit",
+                memory_type=clause.classified.memory_type,
+                structured_data=clause.classified.structured_data,
+            )
+            print(f"Saved memory #{record.id}: {record.content}")
     elif rest == "list":
         memories = memory_store.list_memories()
         if not memories:
@@ -296,9 +325,14 @@ def _handle_memory_command(memory_store: MemoryStore, rest: str) -> None:
         for m in memories:
             print(f"#{m.id} [{m.category}] {m.content}")
     elif rest.startswith("delete "):
+        # Accept both "/memory delete 3" and "/memory delete #3" -- IDs
+        # are always displayed with a "#" prefix by /memory list, so
+        # requiring the bare digit was a real, reported UX inconsistency.
         id_str = rest[len("delete "):].strip()
+        if id_str.startswith("#"):
+            id_str = id_str[1:]
         if not id_str.isdigit():
-            print("usage: /memory delete <id>")
+            print("usage: /memory delete <id> (e.g. /memory delete 3 or /memory delete #3)")
             return
         deleted = memory_store.delete_memory(int(id_str))
         print(f"Deleted memory #{id_str}." if deleted else f"No memory with id {id_str}.")

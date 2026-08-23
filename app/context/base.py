@@ -25,6 +25,19 @@ labeling. RAG chunks get their own clearly separated
 <retrieved_documents> section, framed as untrusted reference material,
 never merged into system instructions or the user's message -- see
 docs/security.md.
+
+V1.1 corrective pass adds `select_tools`: build_context() picks tools
+once, but a run can span multiple iterations (a tool executes, its
+result comes back, the model is asked again), and which tools make
+sense can change mid-run -- e.g. a calculation tool that fabricated
+values instead of reading a file (docs/evaluation.md,
+d2_file_analysis_column_mean) should stay hidden until a file-reading
+tool has actually returned real data, then become available for a
+downstream calculation (i2_multi_step_min_then_multiply). Agent calls
+select_tools() again before each iteration after the first, passing
+which tools have actually succeeded so far -- build_context() itself
+calls it once internally (with no successes yet) for the initial
+selection, so there is exactly one place this heuristic lives.
 """
 
 from __future__ import annotations
@@ -48,6 +61,11 @@ class AssembledContext:
     included_memory_ids: list[int] = field(default_factory=list)
     included_history_count: int = 0
     included_chunk_ids: list[str] = field(default_factory=list)
+    # Best (highest) similarity score among the RAG chunks actually
+    # included, or None if none were. Lets Agent re-derive the same
+    # "is RAG authoritative here" signal for later select_tools() calls
+    # without re-touching the retriever or RAG internals.
+    rag_top_score: float | None = None
 
 
 class ContextManager(ABC):
@@ -75,5 +93,31 @@ class ContextManager(ABC):
         MAY be used as a secondary signal for tool relevance --
         implementations must not require it and must not import/depend
         on ModelRouter itself.
+        """
+        raise NotImplementedError
+
+    @abstractmethod
+    def select_tools(
+        self,
+        *,
+        user_request: str,
+        available_tools: list[Tool],
+        task_category: str | None = None,
+        has_relevant_memory: bool = False,
+        rag_top_score: float | None = None,
+        succeeded_tool_names: frozenset[str] = frozenset(),
+    ) -> list[ToolSpec]:
+        """Select which tools to offer for the NEXT model call.
+
+        Stateless per call -- takes the current run's history as an
+        explicit argument rather than mutating anything. build_context()
+        calls this once internally (succeeded_tool_names empty) for the
+        first iteration's tool list; Agent calls it again before each
+        subsequent iteration with the growing set of tool names that have
+        actually succeeded so far this run, so an implementation MAY
+        progressively change what it offers based on what has actually
+        happened (see module docstring). Implementations with no such
+        dynamic behavior may simply ignore `succeeded_tool_names` and
+        return the same selection every time.
         """
         raise NotImplementedError

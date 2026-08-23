@@ -18,15 +18,29 @@ keyword-overlap scoring for that query shape only -- see
 keyword overlap returns nothing for these questions no matter what's
 stored, since the question and the stored fact typically share zero
 words.
+
+V1.2: adds two nullable columns to `memories` (`memory_type`,
+`structured_data` -- a JSON blob) for the structured identity/
+relationship metadata described in app/memory/base.py. This is a
+backward-compatible migration, not a new table: a database created
+before V1.2 gets these columns added via `ALTER TABLE` the first time
+it's opened with this version (see `_migrate_add_columns`); existing
+rows read back with both columns NULL, which every V1.2 code path
+treats as "unclassified," not an error -- V1.0/V1.1 databases remain
+fully readable, and their memories keep working exactly as before
+(plain keyword-overlap retrieval), just without the new structured
+lookups below.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from app.memory.base import MemoryRecord, MemoryStore, Session, StoredMessage
 
@@ -52,12 +66,51 @@ CREATE TABLE IF NOT EXISTS memories (
     category TEXT NOT NULL,
     source TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    memory_type TEXT,
+    structured_data TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_memories_category ON memories(category);
 """
+# idx_memories_memory_type is created in _migrate_add_columns, not here:
+# this script runs unconditionally on every open, including against a
+# pre-V1.2 database where the memories table already exists (so
+# CREATE TABLE IF NOT EXISTS is a no-op) but the memory_type column
+# doesn't yet -- an index on it here would fail before the migration
+# below has a chance to add the column.
+
+# Columns added after the original V1.0/V1.1 schema shipped. Applied via
+# ALTER TABLE, guarded by a PRAGMA table_info check so it's safe to run
+# against a database that already has them (fresh V1.2+ databases get
+# them for free from _SCHEMA's CREATE TABLE above; this only matters for
+# a database that existed before this migration was added).
+_MIGRATED_COLUMNS = (
+    ("memory_type", "TEXT"),
+    ("structured_data", "TEXT"),
+)
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
+
+# V1.1: excluded from keyword-overlap scoring in retrieve_memories -- a
+# small, fixed set of common function words that carry no topical
+# meaning on their own. Documented false positive (docs/architecture.md
+# Known limitations): "my"/"is" alone caused an unrelated memory to
+# match a query that shared no actual topic word with it. This does not
+# touch _is_broad_personal_memory_query's pattern matching or its
+# recency fallback -- only the ordinary keyword-overlap path below.
+_STOPWORDS = frozenset({
+    "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
+    "i", "me", "my", "mine", "you", "your", "yours", "he", "him", "his",
+    "she", "her", "hers", "it", "its", "we", "us", "our", "ours",
+    "they", "them", "their", "theirs", "this", "that", "these", "those",
+    "of", "to", "in", "on", "at", "for", "with", "and", "or", "but",
+    "do", "does", "did", "what", "which", "who", "whom", "have", "has", "had",
+})
+
+
+def _meaningful_words(text: str) -> set[str]:
+    return set(_WORD_RE.findall(text.lower())) - _STOPWORDS
+
 
 # Broad personal-memory questions ("what do you know about me?") share
 # essentially no words with what's actually stored (a memory like "My
@@ -101,10 +154,18 @@ class SQLiteMemoryStore(MemoryStore):
         self._conn.execute("PRAGMA journal_mode = WAL")
         self._conn.execute("PRAGMA synchronous = NORMAL")
         self._conn.executescript(_SCHEMA)
+        self._migrate_add_columns()
         self._conn.commit()
 
     def close(self) -> None:
         self._conn.close()
+
+    def _migrate_add_columns(self) -> None:
+        existing = {row[1] for row in self._conn.execute("PRAGMA table_info(memories)").fetchall()}
+        for column, sql_type in _MIGRATED_COLUMNS:
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE memories ADD COLUMN {column} {sql_type}")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_memory_type ON memories(memory_type)")
 
     # -- conversation memory --------------------------------------------
 
@@ -154,13 +215,21 @@ class SQLiteMemoryStore(MemoryStore):
 
     # -- controlled long-term memory --------------------------------------
 
-    def store_memory(self, content: str, category: str, source: str) -> MemoryRecord:
+    def store_memory(
+        self,
+        content: str,
+        category: str,
+        source: str,
+        memory_type: str | None = None,
+        structured_data: dict[str, Any] | None = None,
+    ) -> MemoryRecord:
         now = _now()
+        structured_json = json.dumps(structured_data) if structured_data is not None else None
         try:
             cursor = self._conn.execute(
-                "INSERT INTO memories (content, category, source, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (content, category, source, now, now),
+                "INSERT INTO memories (content, category, source, created_at, updated_at, memory_type, structured_data) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (content, category, source, now, now, memory_type, structured_json),
             )
             self._conn.commit()
         except Exception:
@@ -168,21 +237,19 @@ class SQLiteMemoryStore(MemoryStore):
             raise
         return MemoryRecord(
             id=cursor.lastrowid, content=content, category=category, source=source,
-            created_at=now, updated_at=now,
+            created_at=now, updated_at=now, memory_type=memory_type, structured_data=structured_data,
         )
 
     def retrieve_memories(self, query: str, limit: int) -> list[MemoryRecord]:
         if _is_broad_personal_memory_query(query):
             return self._fetch_all_memories_desc()[:limit]
 
-        query_words = set(_WORD_RE.findall(query.lower()))
+        query_words = _meaningful_words(query)
         if not query_words:
             return []
 
         all_memories = self._fetch_all_memories_desc()
-        scored = [
-            (len(query_words & set(_WORD_RE.findall(m.content.lower()))), m) for m in all_memories
-        ]
+        scored = [(len(query_words & _meaningful_words(m.content)), m) for m in all_memories]
         matched = [(score, m) for score, m in scored if score > 0]
         # Stable sort: ties keep their original (most-recent-first) order,
         # giving recency as the tiebreaker without a second sort key.
@@ -203,12 +270,51 @@ class SQLiteMemoryStore(MemoryStore):
             raise
         return cursor.rowcount > 0
 
+    # -- structured lookups (V1.2) ------------------------------------------
+
+    def get_latest_user_identity(self, attribute: str = "name") -> MemoryRecord | None:
+        # _fetch_all_memories_desc is already newest-first (id DESC), so
+        # the first structural match IS "newest explicit fact wins" --
+        # no separate conflict-resolution step needed.
+        for record in self._fetch_all_memories_desc():
+            if record.memory_type == "USER_IDENTITY" and record.structured_data:
+                if record.structured_data.get("attribute") == attribute:
+                    return record
+        return None
+
+    def get_latest_assistant_identity(self, attribute: str = "name") -> MemoryRecord | None:
+        for record in self._fetch_all_memories_desc():
+            if record.memory_type == "ASSISTANT_IDENTITY" and record.structured_data:
+                if record.structured_data.get("attribute") == attribute:
+                    return record
+        return None
+
+    def find_relationships(
+        self, *, entity_name: str | None = None, relationship: str | None = None
+    ) -> list[MemoryRecord]:
+        results = []
+        for record in self._fetch_all_memories_desc():
+            if record.memory_type != "RELATIONSHIP" or not record.structured_data:
+                continue
+            if entity_name is not None and record.structured_data.get("subject", "").lower() != entity_name.lower():
+                continue
+            if relationship is not None and record.structured_data.get("relationship", "").lower() != relationship.lower():
+                continue
+            results.append(record)
+        return results
+
     def _fetch_all_memories_desc(self) -> list[MemoryRecord]:
         rows = self._conn.execute(
-            "SELECT id, content, category, source, created_at, updated_at "
+            "SELECT id, content, category, source, created_at, updated_at, memory_type, structured_data "
             "FROM memories ORDER BY id DESC"
         ).fetchall()
-        return [
-            MemoryRecord(id=r[0], content=r[1], category=r[2], source=r[3], created_at=r[4], updated_at=r[5])
-            for r in rows
-        ]
+        return [self._row_to_record(r) for r in rows]
+
+    @staticmethod
+    def _row_to_record(row) -> MemoryRecord:
+        structured_data = json.loads(row[7]) if row[7] else None
+        return MemoryRecord(
+            id=row[0], content=row[1], category=row[2], source=row[3],
+            created_at=row[4], updated_at=row[5],
+            memory_type=row[6], structured_data=structured_data,
+        )

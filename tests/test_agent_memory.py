@@ -170,6 +170,123 @@ def test_remember_trigger_does_nothing_without_memory_store():
     assert state.final_response == "I can't remember things right now."
 
 
+# -- V1.2: deterministic identity/relationship resolution -------------------
+
+
+def test_remember_trigger_classifies_identity_fact():
+    memory_store = FakeMemoryStore()
+    provider = FakeLLMProvider(responses=[])
+    agent = make_agent(provider, memory_store=memory_store)
+
+    agent.run("Remember that my name is Madan.")
+
+    stored = memory_store.list_memories()
+    assert len(stored) == 1
+    assert stored[0].memory_type == "USER_IDENTITY"
+    assert stored[0].structured_data["value"] == "Madan"
+    assert stored[0].source == "nl_trigger"
+
+
+def test_who_am_i_resolved_deterministically_without_calling_llm():
+    memory_store = FakeMemoryStore()
+    provider = FakeLLMProvider(responses=[])  # would raise if chat() were called
+    agent = make_agent(provider, memory_store=memory_store)
+
+    agent.run("Remember that my name is Madan.")
+    state = agent.run("Who am I?")
+
+    assert state.status == AgentStatus.SUCCESS
+    assert state.final_response == "Your name is Madan."
+    assert provider.calls == []
+
+
+def test_reported_bug_fixed_end_to_end_through_agent():
+    # The actual reported failure, reproduced through the real Agent
+    # entry point: only the user's own identity is stored, then a
+    # friend-name question is asked. Must never answer "Madan" and must
+    # never even reach the LLM (which is what let the confusion happen
+    # in the first place).
+    memory_store = FakeMemoryStore()
+    provider = FakeLLMProvider(responses=[])
+    agent = make_agent(provider, memory_store=memory_store)
+
+    agent.run("Remember that my name is Madan.")
+    state = agent.run("What is my friend's name?")
+
+    assert state.status == AgentStatus.SUCCESS
+    assert "madan" not in state.final_response.lower()
+    assert provider.calls == []
+
+
+def test_adversarial_compound_remember_trigger_end_to_end():
+    # V1.2.1: the exact adversarial compound input, through the
+    # "Remember that ..." trigger, producing three structured records
+    # and correct deterministic resolution for all three -- zero LLM
+    # calls throughout.
+    memory_store = FakeMemoryStore()
+    provider = FakeLLMProvider(responses=[])
+    agent = make_agent(provider, memory_store=memory_store)
+
+    remember_state = agent.run("Remember that your name is X, my name is Y, my friend name is Z.")
+    assert remember_state.status == AgentStatus.SUCCESS
+    assert len(memory_store.list_memories()) == 3
+
+    assert agent.run("What is my name?").final_response == "Your name is Y."
+    assert agent.run("What is your name?").final_response == "You can call me X."
+    assert agent.run("What is my friend's name?").final_response == "Your friend is Z."
+    assert provider.calls == []
+
+
+def test_friend_relationship_resolved_deterministically():
+    memory_store = FakeMemoryStore()
+    provider = FakeLLMProvider(responses=[])
+    agent = make_agent(provider, memory_store=memory_store)
+
+    agent.run("Remember that Rahil is my friend.")
+    state = agent.run("What is my friend's name?")
+
+    assert state.status == AgentStatus.SUCCESS
+    assert state.final_response == "Your friend is Rahil."
+    assert provider.calls == []
+
+
+def test_unresolvable_identity_shaped_question_falls_through_to_llm():
+    # No identity stored at all -- "Who am I?" can't be resolved
+    # deterministically, so it must fall through to the normal LLM path
+    # rather than silently answering nothing.
+    memory_store = FakeMemoryStore()
+    provider = FakeLLMProvider(responses=[ModelResponse(content="I don't know your name yet.", model="m")])
+    agent = make_agent(provider, memory_store=memory_store)
+
+    state = agent.run("Who am I?")
+
+    assert state.status == AgentStatus.SUCCESS
+    assert state.final_response == "I don't know your name yet."
+    assert len(provider.calls) == 1
+
+
+def test_unknown_person_query_still_falls_through_to_llm_honest_answer():
+    # Item 8 through the real Agent: a genuinely unknown person must
+    # still reach the LLM and get the existing honest "no information"
+    # behavior -- the identity resolver must not intercept this at all.
+    memory_store = FakeMemoryStore()
+    memory_store.store_memory(
+        "My name is Madan.", "identity", "cli_explicit",
+        memory_type="USER_IDENTITY",
+        structured_data={"subject": "user", "attribute": "name", "value": "Madan", "confidence": "high"},
+    )
+    provider = FakeLLMProvider(
+        responses=[ModelResponse(content="I don't have any information about a person named Rahil.", model="m")]
+    )
+    agent = make_agent(provider, memory_store=memory_store)
+
+    state = agent.run("Who is Rahil?")
+
+    assert state.status == AgentStatus.SUCCESS
+    assert "don't have any information" in state.final_response
+    assert len(provider.calls) == 1
+
+
 def test_conversation_history_respects_configured_limit():
     memory_store = FakeMemoryStore()
     session = memory_store.create_session()

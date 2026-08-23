@@ -208,3 +208,156 @@ def test_ordinary_query_still_uses_keyword_overlap_not_recency_fallback(store):
 def test_broad_query_with_no_memories_stored_returns_empty(store):
     results = store.retrieve_memories("what do you know about me?", limit=5)
     assert results == []
+
+
+# -- stopword exclusion in keyword-overlap scoring (V1.1) --------------------
+
+
+def test_stopword_only_overlap_does_not_match(store):
+    # Documented false positive (docs/architecture.md Known limitations):
+    # "my"/"is" alone caused an unrelated memory to match. Query and
+    # stored content here share only stopwords ("is", "my"), no real
+    # topic word.
+    store.store_memory("This is my personal project note.", "other", "cli_explicit")
+
+    results = store.retrieve_memories("What is my favorite color?", limit=5)
+
+    assert results == []
+
+
+def test_genuine_keyword_overlap_still_matches_with_stopwords_present(store):
+    store.store_memory("My favorite color is teal.", "preference", "cli_explicit")
+    store.store_memory("This is my personal project note.", "other", "cli_explicit")
+
+    results = store.retrieve_memories("What is my favorite color?", limit=5)
+
+    assert len(results) == 1
+    assert "teal" in results[0].content
+
+
+def test_query_of_only_stopwords_returns_empty(store):
+    store.store_memory("My favorite color is teal.", "preference", "cli_explicit")
+
+    results = store.retrieve_memories("what is it", limit=5)
+
+    assert results == []
+
+
+# -- structured lookups (V1.2) -----------------------------------------------
+
+
+def test_get_latest_user_identity_returns_none_when_nothing_stored(store):
+    assert store.get_latest_user_identity() is None
+
+
+def test_get_latest_user_identity_returns_stored_identity(store):
+    store.store_memory(
+        "My name is Madan.", "identity", "cli_explicit",
+        memory_type="USER_IDENTITY",
+        structured_data={"subject": "user", "attribute": "name", "value": "Madan", "confidence": "high"},
+    )
+    identity = store.get_latest_user_identity()
+    assert identity is not None
+    assert identity.structured_data["value"] == "Madan"
+
+
+def test_get_latest_user_identity_conflict_policy_newest_wins(store):
+    # Item 9: contradictory explicit identity facts -- deterministic
+    # policy is "newest explicit fact wins," no vector similarity, no
+    # silent averaging.
+    store.store_memory(
+        "My name is Madan.", "identity", "cli_explicit",
+        memory_type="USER_IDENTITY",
+        structured_data={"subject": "user", "attribute": "name", "value": "Madan", "confidence": "high"},
+    )
+    store.store_memory(
+        "My name is Rahul.", "identity", "cli_explicit",
+        memory_type="USER_IDENTITY",
+        structured_data={"subject": "user", "attribute": "name", "value": "Rahul", "confidence": "high"},
+    )
+    identity = store.get_latest_user_identity()
+    assert identity.structured_data["value"] == "Rahul"
+
+
+def test_get_latest_user_identity_ignores_unclassified_memories(store):
+    # A legacy (pre-V1.2) or unclassified memory containing "name" as
+    # plain text must not be mistaken for a structured identity fact.
+    store.store_memory("My name is mentioned somewhere in my notes.", "other", "cli_explicit")
+    assert store.get_latest_user_identity() is None
+
+
+def test_find_relationships_empty_when_none_stored(store):
+    assert store.find_relationships(entity_name="Rahil") == []
+    assert store.find_relationships(relationship="friend") == []
+
+
+def test_find_relationships_by_entity_name(store):
+    store.store_memory(
+        "Rahil is my friend.", "relationship", "cli_explicit",
+        memory_type="RELATIONSHIP",
+        structured_data={"subject": "Rahil", "relationship": "friend", "relationship_to": "user", "confidence": "high"},
+    )
+    results = store.find_relationships(entity_name="rahil")  # case-insensitive
+    assert len(results) == 1
+    assert results[0].structured_data["relationship"] == "friend"
+
+
+def test_find_relationships_by_role(store):
+    store.store_memory(
+        "Rahil is my friend.", "relationship", "cli_explicit",
+        memory_type="RELATIONSHIP",
+        structured_data={"subject": "Rahil", "relationship": "friend", "relationship_to": "user", "confidence": "high"},
+    )
+    results = store.find_relationships(relationship="FRIEND")  # case-insensitive
+    assert len(results) == 1
+    assert results[0].structured_data["subject"] == "Rahil"
+
+
+def test_find_relationships_does_not_match_unrelated_mention(store):
+    # Item 7 at the storage layer: a plain mention (no RELATIONSHIP
+    # memory_type at all, since the classifier never assigns one here)
+    # never satisfies a relationship lookup.
+    store.store_memory("Rahil called me yesterday.", "other", "cli_explicit", memory_type="UNKNOWN")
+    assert store.find_relationships(entity_name="Rahil") == []
+    assert store.find_relationships(relationship="friend") == []
+
+
+def test_migration_adds_columns_to_pre_v12_database(tmp_path):
+    # Simulates a real V1.0/V1.1 database: old schema, no memory_type/
+    # structured_data columns, one legacy row. Must open without error,
+    # migrate in place, and keep the legacy row fully readable.
+    import sqlite3
+
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+            role TEXT NOT NULL, content TEXT NOT NULL, timestamp TEXT NOT NULL);
+        CREATE TABLE memories (id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL,
+            category TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        INSERT INTO memories (content, category, source, created_at, updated_at)
+            VALUES ('My name is Madan.', 'other', 'cli_explicit', 't', 't');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    migrated_store = SQLiteMemoryStore(db_path)
+    try:
+        memories = migrated_store.list_memories()
+        assert len(memories) == 1
+        assert memories[0].content == "My name is Madan."
+        assert memories[0].memory_type is None  # legacy row -- unclassified, not an error
+        assert migrated_store.get_latest_user_identity() is None  # correctly finds nothing structural
+
+        # New writes on the migrated database work normally.
+        migrated_store.store_memory(
+            "My name is Madan.", "identity", "cli_explicit",
+            memory_type="USER_IDENTITY",
+            structured_data={"subject": "user", "attribute": "name", "value": "Madan", "confidence": "high"},
+        )
+        assert migrated_store.get_latest_user_identity().structured_data["value"] == "Madan"
+    finally:
+        migrated_store.close()

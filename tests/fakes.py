@@ -130,7 +130,14 @@ class FakeMemoryStore(MemoryStore):
         self._maybe_raise("get_recent_messages")
         return self._messages.get(session_id, [])[-limit:]
 
-    def store_memory(self, content: str, category: str, source: str) -> MemoryRecord:
+    def store_memory(
+        self,
+        content: str,
+        category: str,
+        source: str,
+        memory_type: str | None = None,
+        structured_data: dict | None = None,
+    ) -> MemoryRecord:
         self._maybe_raise("store_memory")
         record = MemoryRecord(
             id=self._next_memory_id,
@@ -139,6 +146,8 @@ class FakeMemoryStore(MemoryStore):
             source=source,
             created_at="2026-01-01T00:00:00",
             updated_at="2026-01-01T00:00:00",
+            memory_type=memory_type,
+            structured_data=structured_data,
         )
         self._next_memory_id += 1
         self._memories.append(record)
@@ -163,6 +172,37 @@ class FakeMemoryStore(MemoryStore):
         before = len(self._memories)
         self._memories = [m for m in self._memories if m.id != memory_id]
         return len(self._memories) < before
+
+    def get_latest_user_identity(self, attribute: str = "name") -> MemoryRecord | None:
+        self._maybe_raise("get_latest_user_identity")
+        for record in reversed(self._memories):
+            if record.memory_type == "USER_IDENTITY" and record.structured_data:
+                if record.structured_data.get("attribute") == attribute:
+                    return record
+        return None
+
+    def get_latest_assistant_identity(self, attribute: str = "name") -> MemoryRecord | None:
+        self._maybe_raise("get_latest_assistant_identity")
+        for record in reversed(self._memories):
+            if record.memory_type == "ASSISTANT_IDENTITY" and record.structured_data:
+                if record.structured_data.get("attribute") == attribute:
+                    return record
+        return None
+
+    def find_relationships(
+        self, *, entity_name: str | None = None, relationship: str | None = None
+    ) -> list[MemoryRecord]:
+        self._maybe_raise("find_relationships")
+        results = []
+        for record in reversed(self._memories):
+            if record.memory_type != "RELATIONSHIP" or not record.structured_data:
+                continue
+            if entity_name is not None and record.structured_data.get("subject", "").lower() != entity_name.lower():
+                continue
+            if relationship is not None and record.structured_data.get("relationship", "").lower() != relationship.lower():
+                continue
+            results.append(record)
+        return results
 
 
 class FakeExecutionLogger(ExecutionLogger):

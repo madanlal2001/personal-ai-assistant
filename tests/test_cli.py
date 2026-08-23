@@ -129,6 +129,35 @@ def test_memory_delete_command(capsys):
     assert store.list_memories() == []
 
 
+def test_memory_delete_command_accepts_hash_prefix(capsys):
+    # Item 15: /memory list always displays ids as "#N", but delete
+    # only accepted the bare digit -- a real reported UX inconsistency.
+    store = FakeMemoryStore()
+    record = store.store_memory("temporary", "other", "cli_explicit")
+
+    _handle_memory_command(store, f"delete #{record.id}")
+
+    out = capsys.readouterr().out
+    assert f"Deleted memory #{record.id}" in out
+    assert store.list_memories() == []
+
+
+def test_memory_add_compound_input_creates_multiple_structured_records(capsys):
+    # The exact reported adversarial input, exercised through the real
+    # CLI entry point (_handle_memory_command), not just the classifier
+    # directly.
+    store = FakeMemoryStore()
+
+    _handle_memory_command(store, "add your name is X, my name is Y, my friend name is Z.")
+
+    out = capsys.readouterr().out
+    assert out.count("Saved memory #") == 3
+    memories = store.list_memories()
+    assert len(memories) == 3
+    types = {m.memory_type for m in memories}
+    assert types == {"ASSISTANT_IDENTITY", "USER_IDENTITY", "RELATIONSHIP"}
+
+
 def test_memory_delete_unknown_id(capsys):
     store = FakeMemoryStore()
 

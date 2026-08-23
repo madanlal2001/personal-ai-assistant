@@ -11,21 +11,27 @@ paid APIs anywhere in the pipeline.
 ## Key Results
 
 Measured on the `qwen2.5:3b-instruct` baseline — local, CPU-only (no
-GPU), one complete evaluation run. See [Evaluation](#evaluation-phase-6)
-for full methodology, per-metric sample sizes, and the honest
+GPU), one complete evaluation run per version. V1.1 is a deterministic
+reliability pass on top of the same unchanged benchmark (tool-use
+provenance, dynamic tool availability, RAG authority); V1.2 adds
+deterministic identity/relationship memory resolution on top of that —
+neither is a model or architecture change. See
+[Evaluation](#evaluation-phase-6) for the full V1.0→V1.1→V1.2
+comparison, methodology, per-metric sample sizes, and the honest
 limitations behind these numbers (a single run is one sample, not a
 stable rate).
 
-| Metric | Result |
+| Metric | Result (V1.2) |
 |---|---|
-| Automated tests | 309 passing |
+| Automated tests | 373 passing |
 | Evaluation benchmark | 29 tasks across 12 categories |
-| Tool-selection accuracy | 86.2% |
+| Tool-selection accuracy | 93.1% |
 | Memory retrieval correctness (system-level) | 100% |
 | RAG recall@1 | 100% |
 | RAG recall@k | 100% |
+| RAG source correctness | 100% |
 | Crash/timeout rate | 0.0% |
-| Avg end-to-end latency | 13.4s |
+| Avg end-to-end latency | 12.8s |
 
 ## V1 Status
 
@@ -37,6 +43,11 @@ Currently implemented:
   (sandboxed file analysis), `web_search` (experimental, DuckDuckGo).
 - **Persistent memory** — conversation history across sessions, plus
   explicit, user-controlled long-term memory (SQLite).
+- **Deterministic identity/relationship resolution** — explicit personal
+  facts ("My name is X", "X is my friend") are classified (no LLM, no
+  embeddings) and structured questions ("who am I", "who is my friend")
+  are answered directly from that structure instead of asking a 3B
+  model to infer who a name refers to from prose.
 - **ContextManager** — deterministic, relevance-based assembly of
   conversation/memory/tool context (no ML classification, no embeddings).
 - **Local RAG** — document ingestion (txt/md/csv/json/pdf), local
@@ -81,6 +92,20 @@ you> /memory add I prefer concise answers.
 you> /memory list
 # -> nothing is ever remembered automatically; only /memory add or
 #    saying "Remember that ..." writes to long-term memory
+```
+
+**Deterministic identity/relationship resolution** (V1.2, verified live against the real model):
+```
+you> /memory add My name is Madan.
+you> /memory add Rahil is my friend.
+you> What is my friend's name?
+assistant> Your friend is Rahil.
+# -> resolved from structured memory, zero LLM calls -- previously this
+#    exact question could surface the user's OWN identity memory instead
+#    ("My name is Madan") via plain keyword overlap on "name"
+you> Who is XYZ123?
+assistant> I don't have information about XYZ123. ...
+# -> genuinely unknown entities still fall through honestly, unaffected
 ```
 
 ## Stack
@@ -288,6 +313,24 @@ multi-page PDF ingestion and page-number attribution).
 - **Retrieval is deterministic keyword matching, not semantic search** —
   no embeddings in this phase. `SQLiteMemoryStore` ranks candidates;
   `ContextManager` (below) caps and formats what's actually injected.
+- **V1.2: structured classification + deterministic identity/relationship
+  resolution.** A fact saved via `/memory add` or `"Remember that ..."`
+  is classified (regex-based, no LLM, no embeddings) into a semantic
+  type — `USER_IDENTITY`, `RELATIONSHIP`, `USER_ATTRIBUTE`,
+  `GENERAL_PERSONAL_FACT`, or `UNKNOWN` — and stored as structured
+  metadata alongside the existing free-text content (backward-compatible
+  SQLite migration; pre-V1.2 databases and memories keep working
+  unchanged). Questions like `"who am I"`, `"what is my name"`, and
+  `"who is my friend"` are then answered directly from that structure
+  instead of asking the model to infer, from unstructured prose, whether
+  a name refers to the user or someone else — fixing a real, reproduced
+  failure where a stored `"My name is X"` could be misread as answering
+  `"what is my friend's name?"`. A relationship is only ever recorded
+  from an explicit statement (`"X is my friend"`) — never inferred from
+  an unrelated mention (`"X called me yesterday"`) — and a genuinely
+  unknown person still gets an honest "I don't have that" answer,
+  unaffected. See `docs/architecture.md`'s `MemoryStore` section for the
+  full design.
 - See `docs/security.md` §9 for the full memory-safety writeup (what's
   controlled, what isn't yet — e.g. no automatic filtering of
   secret-shaped text).
@@ -429,7 +472,37 @@ narrative, not a tool-use bug. Both are recorded and classified, not
 patched — Phase 6 is measurement only, no agent behavior was changed
 based on these results.
 
-Raw results: `evaluation_results/run_20260822T141602Z.json`. Summary:
+Raw results: `evaluation_results/run_20260822T141602Z.json`. Summary
+(preserved as-is, not overwritten by later runs):
+`evaluation_results/v1.0_baseline_summary.json`.
+
+**V1.1 (reliability pass, same unchanged benchmark)**: four targeted,
+deterministic fixes aimed directly at the failures above -- see
+`docs/evaluation.md`'s "V1.1: reliability pass results" for the full
+comparison and what changed. Headline deltas: overall success 75.0% →
+**90.0%**, tool selection 86.2% → **93.1%**, RAG source correctness 0% →
+**100%**, unnecessary tool-call rate 10.3% → **6.9%**. All four named
+failures above (`a2`, `d2`, `g2`, `h2`) are `correct` in V1.1; one task
+(`k1`) regressed, discussed there along with why it isn't attributed to
+any specific V1.1 change. Raw results:
+`evaluation_results/run_20260822T215949Z.json`.
+
+**V1.2 (deterministic identity/relationship memory resolution)**: this
+benchmark contains no task shaped like V1.2's actual target failure
+("who am I", "who is my friend" -- see Memory section above), so its
+result is essentially flat versus V1.1, as expected rather than a
+failure to improve: overall success 90.0%, tool selection 93.1%, RAG
+source correctness 100%, deterministic answer correctness 94.7% →
+**100%**. Two individual tasks moved in opposite directions
+(`k1_context_heavy_memory_stress` improved, `g1_long_term_memory_basic`
+regressed); neither task's prompt matches any V1.2 code path, and
+direct re-reproduction of `g1`'s scenario (4/4 trials against the real
+model) contradicted a deterministic cause -- consistent with this
+benchmark's already-documented model-level run-to-run variance, not a
+V1.2 regression. V1.2's actual fix is verified by 37 new targeted
+regression tests and a live CLI run reproducing and confirming the
+exact reported bug is gone. Raw results:
+`evaluation_results/run_20260823T065043Z.json`. Summary (current):
 `evaluation_results/latest_summary.json`.
 
 ## What's not here yet
@@ -465,3 +538,12 @@ verified capability on top of the last:
   behavior (tool selection, memory/RAG retrieval correctness)
   *separately* from model answer correctness, with an explicit failure
   taxonomy.
+- **V1.1** — a reliability pass on top of Phase 6's unchanged benchmark:
+  tool-use provenance (preventing hallucinated tool-use claims), dynamic
+  tool availability across Agent iterations, RAG-authoritative zero-tool
+  answers, and memory stopword filtering.
+- **V1.2** — deterministic identity/relationship memory resolution:
+  explicit personal facts are classified into a semantic type and
+  high-confidence identity/relationship questions are answered directly
+  from that structure instead of asking the model to infer them from
+  prose, fixing a reproduced identity-confusion failure.

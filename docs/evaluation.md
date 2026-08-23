@@ -338,3 +338,51 @@ noted here rather than silently assumed away. Conversation history
   instructions, no agent behavior was changed based on these results.
   Findings are recorded and classified for a future optimization phase
   to prioritize, not acted on here.
+
+## V1.1: reliability pass results
+
+A separate, human-approved V1.1 pass (after Phase 6, not part of it)
+made four targeted, deterministic changes to `Agent`/`LocalContextManager`/
+`SQLiteMemoryStore` aimed directly at the failure patterns this same
+unchanged benchmark had found: hallucinated tool-use claims, tools
+offered alongside authoritative memory/RAG context, a fabrication path
+through `python_analysis` instead of `file_tool`, and RAG citation never
+being enforced. This benchmark itself, `app/evaluation/benchmark.json`,
+was never modified. Two full runs exist beyond the V1.0 baseline:
+
+- **Uncorrected V1.1** (first pass): `evaluation_results/run_20260822T213017Z.json`
+- **Corrected V1.1** (after fixing a multi-step tool-chain regression
+  found in that first pass, and a RAG-vs-file_tool substitution issue):
+  `evaluation_results/run_20260822T215949Z.json` -- this is what
+  `evaluation_results/latest_summary.json` now reflects. The V1.0
+  baseline itself is preserved unchanged at
+  `evaluation_results/v1.0_baseline_summary.json` (a snapshot taken
+  before the first V1.1 run overwrote the shared `latest_summary.json`
+  filename) and at its own original `run_20260822T141602Z.json`, both
+  untouched by any V1.1 run.
+
+| Metric | V1.0 | V1.1 (corrected) |
+|---|---|---|
+| Overall success | 75.0% (n=20) | **90.0%** (n=20) |
+| Tool selection accuracy | 86.2% (n=29) | **93.1%** (n=29) |
+| Unnecessary tool-call rate | 10.3% (n=29) | **6.9%** (n=29) |
+| Tool execution success rate | 89.5% (n=19) | 88.9% (n=18) |
+| Memory retrieval correctness | 100% (n=6) | 100% (n=6) |
+| RAG recall@1 / recall@k | 100% / 100% | 100% / 100% |
+| RAG source correctness | **0%** (n=3) | **100%** (n=3) |
+| Deterministic answer correctness | 79.0% (n=19) | 94.7% (n=19) |
+| Error rate | 0.0% (n=29) | 0.0% (n=29) |
+| Avg iterations / latency | 1.66 / 13.4s | 1.62 / 12.6s |
+
+`a2`, `d2`, `g2`, and `h2` -- the four concrete failures named in the
+Failure analysis section above -- are all `correct` in the corrected
+V1.1 run. One task regressed: `k1_context_heavy_memory_stress` was
+`correct` in V1.0 but `unnecessary_tool` in corrected V1.1; inspection
+of the raw record shows this took a code path unchanged by any V1.1
+fix (memory + merely-relevant RAG, below V1.1's new authoritative-RAG
+threshold), and this task has produced three different outcomes across
+the three runs (V1.0, uncorrected V1.1, corrected V1.1) -- most
+consistent with this specific `context_heavy` stress task's own
+documented model-variance rather than a fix-induced regression, but
+recorded here rather than explained away. Not acted on further this
+pass.

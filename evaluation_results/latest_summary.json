@@ -1,7 +1,7 @@
 {
   "metadata": {
-    "timestamp": "20260822T141602Z",
-    "git_commit": null,
+    "timestamp": "20260823T065043Z",
+    "git_commit": "e30861bac8cfe7a98c7289dcd53da9a6753c7ad5",
     "provider": "Ollama",
     "model_name": "qwen2.5:3b-instruct",
     "embedding_model": "all-MiniLM-L6-v2",
@@ -24,20 +24,20 @@
   "summary": {
     "total_tasks": 29,
     "overall_success_rate": {
-      "value": 0.75,
+      "value": 0.9,
       "n": 20
     },
     "tool_selection_accuracy": {
-      "value": 0.8621,
+      "value": 0.931,
       "n": 29
     },
     "unnecessary_tool_call_rate": {
-      "value": 0.1034,
+      "value": 0.069,
       "n": 29
     },
     "tool_execution_success_rate": {
-      "value": 0.8947,
-      "n": 19
+      "value": 0.8333,
+      "n": 18
     },
     "rag_recall_at_k": {
       "value": 1.0,
@@ -48,7 +48,7 @@
       "n": 3
     },
     "rag_source_correctness": {
-      "value": 0.0,
+      "value": 1.0,
       "n": 3
     },
     "memory_retrieval_correctness": {
@@ -56,23 +56,23 @@
       "n": 6
     },
     "deterministic_answer_correctness": {
-      "value": 0.7895,
+      "value": 1.0,
       "n": 19
     },
     "avg_iterations": {
-      "value": 1.6552,
+      "value": 1.6207,
       "n": 29
     },
     "avg_latency_seconds": {
-      "value": 13.4284,
+      "value": 12.8318,
       "n": 29
     },
     "avg_tool_execution_latency_seconds": {
-      "value": 0.0853,
-      "n": 17
+      "value": 0.0648,
+      "n": 15
     },
     "avg_retrieval_latency_seconds": {
-      "value": 0.4127,
+      "value": 0.4148,
       "n": 29
     },
     "error_rate": {
@@ -80,11 +80,9 @@
       "n": 29
     },
     "failure_category_breakdown": {
-      "correct": 15,
-      "model_answer_failure": 1,
-      "wrong_tool": 1,
+      "correct": 18,
       "not_evaluated": 9,
-      "unnecessary_tool": 3
+      "unnecessary_tool": 2
     },
     "category_breakdown": {
       "arithmetic": {
@@ -113,30 +111,29 @@
       },
       "direct_reasoning": {
         "n": 2,
-        "success_rate": 0.5,
+        "success_rate": 1.0,
         "n_scored": 2,
         "failure_categories": {
-          "correct": 1,
-          "model_answer_failure": 1
+          "correct": 2
         }
       },
       "file_analysis": {
         "n": 3,
-        "success_rate": 0.5,
+        "success_rate": 1.0,
         "n_scored": 2,
         "failure_categories": {
-          "correct": 1,
-          "wrong_tool": 1,
+          "correct": 2,
           "not_evaluated": 1
         }
       },
       "long_term_memory": {
         "n": 3,
-        "success_rate": 0.3333,
-        "n_scored": 3,
+        "success_rate": 0.5,
+        "n_scored": 2,
         "failure_categories": {
+          "unnecessary_tool": 1,
           "correct": 1,
-          "unnecessary_tool": 2
+          "not_evaluated": 1
         }
       },
       "multi_step": {
@@ -165,12 +162,11 @@
       },
       "rag_retrieval": {
         "n": 3,
-        "success_rate": 0.5,
-        "n_scored": 2,
+        "success_rate": 0.6667,
+        "n_scored": 3,
         "failure_categories": {
-          "correct": 1,
-          "unnecessary_tool": 1,
-          "not_evaluated": 1
+          "correct": 2,
+          "unnecessary_tool": 1
         }
       },
       "tool_failure_handling": {

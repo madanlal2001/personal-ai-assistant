@@ -81,6 +81,7 @@ class NaiveContextManager(ContextManager):
         long_term_memories: list[MemoryRecord],
         available_tools: list[Tool],
         task_category: str | None = None,
+        retrieved_chunks: list | None = None,  # not used by this "before" reconstruction
     ) -> AssembledContext:
         messages = [Message(role=Role.SYSTEM, content=system_prompt)]
 
@@ -109,6 +110,25 @@ class NaiveContextManager(ContextManager):
             included_memory_ids=[m.id for m in long_term_memories],
             included_history_count=len(recent),
         )
+
+    def select_tools(
+        self,
+        *,
+        user_request: str,
+        available_tools: list[Tool],
+        task_category: str | None = None,
+        has_relevant_memory: bool = False,
+        rag_top_score: float | None = None,
+        succeeded_tool_names: frozenset = frozenset(),
+    ) -> list[ToolSpec]:
+        # "Naive" -- always every tool, unconditionally, at every
+        # iteration. This is exactly what this class exists to
+        # reconstruct (see class docstring), so there is nothing dynamic
+        # to do here.
+        return [
+            ToolSpec(name=t.name, description=t.description, parameters=t.input_schema)
+            for t in available_tools
+        ]
 
 
 @dataclass

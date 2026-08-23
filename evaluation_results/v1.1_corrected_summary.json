@@ -1,0 +1,191 @@
+{
+  "metadata": {
+    "timestamp": "20260822T215949Z",
+    "git_commit": "e30861bac8cfe7a98c7289dcd53da9a6753c7ad5",
+    "provider": "Ollama",
+    "model_name": "qwen2.5:3b-instruct",
+    "embedding_model": "all-MiniLM-L6-v2",
+    "benchmark_version": "1.0",
+    "num_tasks": 29,
+    "environment": {
+      "python_version": "3.13.12",
+      "platform": "Linux-6.17.0-29-generic-x86_64-with-glibc2.39"
+    },
+    "configuration": {
+      "max_conversation_messages": 12,
+      "max_memory_results": 5,
+      "max_tools_in_context": 5,
+      "rag_top_k": 4,
+      "rag_score_threshold": 0.3,
+      "rag_chunk_size": 800,
+      "rag_chunk_overlap": 100
+    }
+  },
+  "summary": {
+    "total_tasks": 29,
+    "overall_success_rate": {
+      "value": 0.9,
+      "n": 20
+    },
+    "tool_selection_accuracy": {
+      "value": 0.931,
+      "n": 29
+    },
+    "unnecessary_tool_call_rate": {
+      "value": 0.069,
+      "n": 29
+    },
+    "tool_execution_success_rate": {
+      "value": 0.8889,
+      "n": 18
+    },
+    "rag_recall_at_k": {
+      "value": 1.0,
+      "n": 4
+    },
+    "rag_recall_at_1": {
+      "value": 1.0,
+      "n": 3
+    },
+    "rag_source_correctness": {
+      "value": 1.0,
+      "n": 3
+    },
+    "memory_retrieval_correctness": {
+      "value": 1.0,
+      "n": 6
+    },
+    "deterministic_answer_correctness": {
+      "value": 0.9474,
+      "n": 19
+    },
+    "avg_iterations": {
+      "value": 1.6207,
+      "n": 29
+    },
+    "avg_latency_seconds": {
+      "value": 12.5854,
+      "n": 29
+    },
+    "avg_tool_execution_latency_seconds": {
+      "value": 0.0626,
+      "n": 16
+    },
+    "avg_retrieval_latency_seconds": {
+      "value": 0.4186,
+      "n": 29
+    },
+    "error_rate": {
+      "value": 0.0,
+      "n": 29
+    },
+    "failure_category_breakdown": {
+      "correct": 18,
+      "not_evaluated": 9,
+      "unnecessary_tool": 2
+    },
+    "category_breakdown": {
+      "arithmetic": {
+        "n": 3,
+        "success_rate": 1.0,
+        "n_scored": 3,
+        "failure_categories": {
+          "correct": 3
+        }
+      },
+      "context_heavy": {
+        "n": 2,
+        "success_rate": 0.5,
+        "n_scored": 2,
+        "failure_categories": {
+          "unnecessary_tool": 1,
+          "correct": 1
+        }
+      },
+      "conversation_memory": {
+        "n": 2,
+        "success_rate": 1.0,
+        "n_scored": 2,
+        "failure_categories": {
+          "correct": 2
+        }
+      },
+      "direct_reasoning": {
+        "n": 2,
+        "success_rate": 1.0,
+        "n_scored": 2,
+        "failure_categories": {
+          "correct": 2
+        }
+      },
+      "file_analysis": {
+        "n": 3,
+        "success_rate": 1.0,
+        "n_scored": 2,
+        "failure_categories": {
+          "correct": 2,
+          "not_evaluated": 1
+        }
+      },
+      "long_term_memory": {
+        "n": 3,
+        "success_rate": 1.0,
+        "n_scored": 2,
+        "failure_categories": {
+          "correct": 2,
+          "not_evaluated": 1
+        }
+      },
+      "multi_step": {
+        "n": 2,
+        "success_rate": 1.0,
+        "n_scored": 2,
+        "failure_categories": {
+          "correct": 2
+        }
+      },
+      "negative_no_tool": {
+        "n": 2,
+        "success_rate": null,
+        "n_scored": 0,
+        "failure_categories": {
+          "not_evaluated": 2
+        }
+      },
+      "python_tool": {
+        "n": 2,
+        "success_rate": 1.0,
+        "n_scored": 2,
+        "failure_categories": {
+          "correct": 2
+        }
+      },
+      "rag_retrieval": {
+        "n": 3,
+        "success_rate": 0.6667,
+        "n_scored": 3,
+        "failure_categories": {
+          "correct": 2,
+          "unnecessary_tool": 1
+        }
+      },
+      "tool_failure_handling": {
+        "n": 3,
+        "success_rate": null,
+        "n_scored": 0,
+        "failure_categories": {
+          "not_evaluated": 3
+        }
+      },
+      "web_search": {
+        "n": 2,
+        "success_rate": null,
+        "n_scored": 0,
+        "failure_categories": {
+          "not_evaluated": 2
+        }
+      }
+    },
+    "not_evaluated_count": 9
+  }
+}

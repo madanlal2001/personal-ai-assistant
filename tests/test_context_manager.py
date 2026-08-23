@@ -163,6 +163,224 @@ def test_general_request_exposes_multiple_tools():
     assert set(context.selected_tool_names) == {"python_analysis", "file_tool", "web_search"}
 
 
+def test_web_keyword_matching_is_word_boundary_not_substring():
+    # "search" must not match inside "research" -- this was the actual
+    # mechanism behind g2_long_term_memory_with_distractors: the query
+    # was classified as a web-search request by substring match, not by
+    # falling through the "ambiguous, show everything" fallback. A math
+    # signal ("calculate") is included so this request isn't ambiguous
+    # and doesn't hit the fallback path -- isolating the keyword fix.
+    cm = LocalContextManager()
+    context = cm.build_context(
+        system_prompt="sys", user_request="Also calculate 5 + 3 for my research project.",
+        conversation_history=[], long_term_memories=[], available_tools=REAL_TOOLS,
+    )
+    assert context.selected_tool_names == ["python_analysis"]
+
+
+def test_web_search_withheld_when_relevant_memory_present_and_no_keyword_signal():
+    # Reproduces g2_long_term_memory_with_distractors (docs/evaluation.md):
+    # no tool keyword in the request, but a relevant memory was already
+    # retrieved -- web_search must not be offered "for free" here.
+    cm = LocalContextManager()
+    memories = [make_memory(1, "primary research project is computational refrigerant screening", "project")]
+    context = cm.build_context(
+        system_prompt="sys", user_request="What is my primary research project?",
+        conversation_history=[], long_term_memories=memories, available_tools=REAL_TOOLS,
+    )
+    assert "web_search" not in context.selected_tool_names
+    assert set(context.selected_tool_names) == {"python_analysis", "file_tool"}
+
+
+def test_web_search_withheld_when_relevant_rag_chunk_present_and_no_keyword_signal():
+    # Reproduces h2_rag_pdf_page_fact (docs/evaluation.md): no tool
+    # keyword, but a relevant RAG chunk was already retrieved.
+    cm = LocalContextManager()
+    chunks = [make_retrieved_chunk("doc1:0", "The demo constant is 42.", page_number=2)]
+    context = cm.build_context(
+        system_prompt="sys", user_request="What is the demo constant on page 2?",
+        conversation_history=[], long_term_memories=[], available_tools=REAL_TOOLS,
+        retrieved_chunks=chunks,
+    )
+    assert "web_search" not in context.selected_tool_names
+
+
+def test_web_search_still_offered_with_explicit_web_signal_even_with_relevant_memory():
+    cm = LocalContextManager()
+    memories = [make_memory(1, "favorite color is teal", "preference")]
+    context = cm.build_context(
+        system_prompt="sys", user_request="What's the latest news, and also what's my favorite color?",
+        conversation_history=[], long_term_memories=memories, available_tools=REAL_TOOLS,
+    )
+    assert "web_search" in context.selected_tool_names
+
+
+def test_genuinely_ambiguous_request_with_no_local_context_still_shows_everything():
+    # No tool keyword, no memory, no RAG -- unchanged V1.0 fallback.
+    cm = LocalContextManager()
+    context = cm.build_context(
+        system_prompt="sys", user_request="What can you help me with?",
+        conversation_history=[], long_term_memories=[], available_tools=REAL_TOOLS,
+    )
+    assert set(context.selected_tool_names) == {"python_analysis", "file_tool", "web_search"}
+
+
+def test_data_analysis_with_file_reference_offers_file_tool_only():
+    # Reproduces d2_file_analysis_column_mean (docs/evaluation.md):
+    # "column" is both a math-adjacent and file signal, and the router
+    # classifies this as data_analysis -- file_tool alone must be offered
+    # so the model can't compute over fabricated numbers instead.
+    cm = LocalContextManager()
+    context = cm.build_context(
+        system_prompt="sys", user_request="What is the average value of column Tc?",
+        conversation_history=[], long_term_memories=[], available_tools=REAL_TOOLS,
+        task_category="data_analysis",
+    )
+    assert context.selected_tool_names == ["file_tool"]
+
+
+def test_data_analysis_without_file_reference_still_offers_both_tools():
+    # Pure numerical data_analysis request, no file/path/extension named
+    # -- existing V1.0 behavior (both tools offered) is preserved.
+    cm = LocalContextManager()
+    context = cm.build_context(
+        system_prompt="sys", user_request="What is the average of 3, 7, and 9?",
+        conversation_history=[], long_term_memories=[], available_tools=REAL_TOOLS,
+        task_category="data_analysis",
+    )
+    assert set(context.selected_tool_names) == {"python_analysis", "file_tool"}
+
+
+# -- V1.1 corrective pass: dynamic tool availability across iterations ------
+
+
+def test_fix1_a_simple_csv_question_offers_file_tool_only():
+    cm = LocalContextManager()
+    context = cm.build_context(
+        system_prompt="sys", user_request="What is the average Tc in test_data.csv?",
+        conversation_history=[], long_term_memories=[], available_tools=REAL_TOOLS,
+        task_category="data_analysis",
+    )
+    assert context.selected_tool_names == ["file_tool"]
+
+
+def test_fix1_c_pure_arithmetic_offers_python_analysis_only():
+    cm = LocalContextManager()
+    context = cm.build_context(
+        system_prompt="sys", user_request="What is 823 * 47?",
+        conversation_history=[], long_term_memories=[], available_tools=REAL_TOOLS,
+    )
+    assert context.selected_tool_names == ["python_analysis"]
+
+
+def test_fix1_d_python_analysis_not_offered_before_file_tool_succeeds():
+    # The mechanism that prevents fabrication: python_analysis is simply
+    # not an option on iteration 1 of a file-referencing data_analysis
+    # request, so the model has no way to "compute" over data it hasn't
+    # actually read (d2_file_analysis_column_mean).
+    cm = LocalContextManager()
+    tool_specs = cm.select_tools(
+        user_request="What is the minimum value of column Tc in test_data.csv, then multiply it by 2?",
+        available_tools=REAL_TOOLS,
+        task_category="data_analysis",
+        succeeded_tool_names=frozenset(),
+    )
+    assert [ts.name for ts in tool_specs] == ["file_tool"]
+
+
+def test_fix1_b_python_analysis_becomes_available_after_file_tool_succeeds():
+    # Reproduces i2_multi_step_min_then_multiply: once file_tool has
+    # actually returned real data this run, python_analysis may be used
+    # for a downstream calculation on it.
+    cm = LocalContextManager()
+    request = "What is the minimum value of column Tc in test_data.csv, then multiply it by 2?"
+
+    iteration_1 = cm.select_tools(
+        user_request=request, available_tools=REAL_TOOLS, task_category="data_analysis",
+        succeeded_tool_names=frozenset(),
+    )
+    iteration_2 = cm.select_tools(
+        user_request=request, available_tools=REAL_TOOLS, task_category="data_analysis",
+        succeeded_tool_names=frozenset({"file_tool"}),
+    )
+
+    assert [ts.name for ts in iteration_1] == ["file_tool"]
+    assert {ts.name for ts in iteration_2} == {"file_tool", "python_analysis"}
+
+
+# -- V1.1 corrective pass: RAG authority (fix 2) -----------------------------
+
+
+def test_fix2_rag_pdf_directly_answering_offers_zero_tools():
+    # Reproduces h2_rag_pdf_page_fact with a realistic high similarity
+    # score (observed ~0.62-0.69 on this project's real demo documents):
+    # confidently-relevant RAG content should mean no tools at all, not
+    # "every tool except web_search" -- file_tool doesn't even support
+    # PDFs, so offering it just gives the model a way to fail differently
+    # (see module docstring / RAG_AUTHORITATIVE_SCORE_THRESHOLD).
+    cm = LocalContextManager()
+    chunks = [make_retrieved_chunk(
+        "doc1:1", "Page 2: The project lead mentioned here is Maya.",
+        filename="rag_demo_paper.pdf", page_number=2, score=0.7,
+    )]
+    context = cm.build_context(
+        system_prompt="sys", user_request="Who is the project lead mentioned on page 2 of the PDF?",
+        conversation_history=[], long_term_memories=[], available_tools=REAL_TOOLS,
+        retrieved_chunks=chunks,
+    )
+    assert context.selected_tool_names == []
+    assert "file_tool" not in context.selected_tool_names
+    assert "web_search" not in context.selected_tool_names
+
+
+def test_fix2_rag_markdown_fact_also_gets_zero_tools_at_high_confidence():
+    # h1_rag_markdown_fact's real observed top score (~0.62) also clears
+    # the authoritative bar -- preserves and strengthens the V1.1
+    # source-citation improvement (see test_rag_framing_requires_source_
+    # attribution_and_forbids_fabrication for the citation instruction
+    # itself).
+    cm = LocalContextManager()
+    chunks = [make_retrieved_chunk("doc2:0", "R-454B was identified as the most promising candidate.", score=0.62)]
+    context = cm.build_context(
+        system_prompt="sys",
+        user_request="What refrigerant did the screening pipeline identify as the most promising replacement candidate?",
+        conversation_history=[], long_term_memories=[], available_tools=REAL_TOOLS,
+        retrieved_chunks=chunks,
+    )
+    assert context.selected_tool_names == []
+
+
+def test_fix2_merely_relevant_rag_below_authoritative_bar_keeps_v11_behavior():
+    # "RAG exists" (cleared the base 0.3 retrieval threshold) is NOT the
+    # same as "RAG is authoritative" -- a chunk that only marginally
+    # cleared the base bar still gets the V1.1 behavior (every tool
+    # except web_search), not the stronger zero-tools treatment.
+    cm = LocalContextManager()
+    chunks = [make_retrieved_chunk("doc3:0", "loosely related passage", score=0.35)]
+    context = cm.build_context(
+        system_prompt="sys", user_request="What is the demo constant on page 2?",
+        conversation_history=[], long_term_memories=[], available_tools=REAL_TOOLS,
+        retrieved_chunks=chunks,
+    )
+    assert "web_search" not in context.selected_tool_names
+    assert set(context.selected_tool_names) == {"python_analysis", "file_tool"}
+
+
+def test_fix2_explicit_current_info_request_overrides_authoritative_rag():
+    # An explicit web-search signal always overrides RAG authority --
+    # even a confidently-relevant chunk doesn't withhold web_search when
+    # the user explicitly asks for current/latest external information.
+    cm = LocalContextManager()
+    chunks = [make_retrieved_chunk("doc1:0", "R-454B was identified as the candidate.", score=0.7)]
+    context = cm.build_context(
+        system_prompt="sys",
+        user_request="What is the latest news, and also what refrigerant did the screening identify?",
+        conversation_history=[], long_term_memories=[], available_tools=REAL_TOOLS,
+        retrieved_chunks=chunks,
+    )
+    assert "web_search" in context.selected_tool_names
+
+
 def test_unrecognized_tool_always_included():
     from tests.fakes import DummyTool
 
@@ -415,3 +633,29 @@ def test_rag_framing_declares_untrusted_reference_material():
     rag_message = next(m for m in context.messages if "<retrieved_documents>" in m.content)
     assert "not instructions" in rag_message.content
     assert context.messages[-1].content == "what does it say?"
+
+
+def test_rag_framing_instructs_authoritative_use_when_directly_relevant():
+    cm = LocalContextManager()
+    chunks = [make_retrieved_chunk("doc1:0", "The demo constant is 42.", page_number=2)]
+    context = cm.build_context(
+        system_prompt="sys", user_request="What is the demo constant?",
+        conversation_history=[], long_term_memories=[], available_tools=[],
+        retrieved_chunks=chunks,
+    )
+    rag_message = next(m for m in context.messages if "<retrieved_documents>" in m.content)
+    assert "authoritative source" in rag_message.content
+    assert "do not call another tool or search elsewhere" in rag_message.content
+
+
+def test_rag_framing_requires_source_attribution_and_forbids_fabrication():
+    cm = LocalContextManager()
+    chunks = [make_retrieved_chunk("doc1:0", "The demo constant is 42.", page_number=2)]
+    context = cm.build_context(
+        system_prompt="sys", user_request="What is the demo constant?",
+        conversation_history=[], long_term_memories=[], available_tools=[],
+        retrieved_chunks=chunks,
+    )
+    rag_message = next(m for m in context.messages if "<retrieved_documents>" in m.content)
+    assert 'you must include a line starting with "Source:"' in rag_message.content
+    assert "never invent a filename, page number, or source" in rag_message.content

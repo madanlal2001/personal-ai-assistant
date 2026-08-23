@@ -41,10 +41,19 @@ Per run:
      request, and a relevance-filtered tool list (see app.context.local
      for why: a concrete Phase 4 observation that dumping full history +
      memory + all tool schemas into one prompt made a 3B model pick the
-     wrong tool, confirmed NOT to be a message-construction bug).
+     wrong tool, confirmed NOT to be a message-construction bug). The
+     tool list for iteration 1 comes from this same assembly; from
+     iteration 2 onward it's recomputed via ContextManager.select_tools()
+     using which tools have actually succeeded so far (V1.1 corrective
+     pass -- see app.context.local module docstring).
   3. The provider is called with that assembled context.
-  4. If the response carries no tool_calls, its content is the final
-     answer and the loop stops.
+  4. If the response carries no tool_calls, its content is normally the
+     final answer and the loop stops -- UNLESS no tool was executed
+     anywhere in this run AND the response text claims tool use that
+     didn't happen (see _claims_unverified_tool_use), in which case run()
+     appends one corrective system message and takes exactly one more
+     iteration before accepting a final answer (V1.1; see
+     _UNVERIFIED_TOOL_CLAIM_PATTERNS below for why and what).
   5. Otherwise, each requested tool call is executed via ToolRegistry,
      and its result is appended to the message history as a Role.TOOL
      message, then the loop goes back to step 3 (same provider/model,
@@ -81,7 +90,25 @@ An explicit "remember ..." trigger is handled deterministically before
 any LLM call, and before ContextManager is even invoked -- see
 _maybe_handle_remember_trigger. The model itself never decides what to
 save; only this fixed pattern and the CLI's /memory command can write to
-long-term memory.
+long-term memory. As of V1.2, both of these writes are classified (see
+app.memory.classifier) into structured metadata (user identity,
+relationship, etc.) attached to the same MemoryRecord.
+
+V1.2 also adds _maybe_handle_identity_query, checked right after the
+remember trigger and before ContextManager/the LLM: a narrow set of
+identity/relationship questions ("what is my name", "who am I", "who is
+my friend", "who is <Name>") are resolved directly from that structured
+memory when it actually contains the answer -- see
+app.memory.identity.resolve_identity_query. This exists because the
+LLM was found to conflate the user's own stored identity with an
+unrelated question about someone else (e.g. "My name is Madan" being
+read as answering "what is my friend's name?") when both were only
+ever unstructured prose in the same context block; deterministically
+resolving these specific, high-confidence shapes removes the ambiguity
+at the source instead of asking a 3B model to reason it out. Anything
+this doesn't confidently resolve (including genuinely unknown people)
+returns None and falls through to the normal path unchanged -- this is
+not a broader "answer questions about people" feature.
 
 All memory/logging calls are wrapped so a database failure degrades to
 "no persistence this turn", never a crashed or wrong answer -- see
@@ -109,6 +136,8 @@ from app.core.interfaces import Message, Role, ToolCall
 from app.core.state import AgentState, AgentStatus, ToolExecutionRecord
 from app.logs.base import AgentRunRecord, ExecutionLogger, ToolExecutionLogRecord
 from app.memory.base import MemoryStore
+from app.memory.classifier import classify_memory_facts
+from app.memory.identity import resolve_identity_query
 from app.models.base import ModelProviderError
 from app.models.router import ModelRouter
 from app.rag.base import Retriever
@@ -139,6 +168,40 @@ _CONVERSATION_CANDIDATE_CEILING = 60
 # "Remember [that] <fact>" only -- deliberately narrow so this can never
 # be mistaken for the model deciding to save something on its own.
 _REMEMBER_PATTERN = re.compile(r"^remember(?: that)?\s+(.+)$", re.IGNORECASE)
+
+# V1.1: narrow, evidence-based patterns for a final answer claiming tool
+# use that did not happen -- drawn directly from an observed failure
+# (a2_direct_reasoning_antonym, docs/evaluation.md): actual_tools=[], yet
+# the final answer referenced "web search results" that were never
+# generated. This is intentionally narrow (specific claim phrasings, not
+# a broad "mentions searching" match) and is only ever consulted when
+# state.tool_calls is empty for the whole run -- see
+# _claims_unverified_tool_use and its call site in run(). If any tool
+# (web_search or otherwise) actually executed this run, these patterns
+# are never even checked.
+_UNVERIFIED_TOOL_CLAIM_PATTERNS = (
+    re.compile(r"\bi searched\b", re.IGNORECASE),
+    re.compile(r"\bi(?:'ve| have)? looked up\b", re.IGNORECASE),
+    re.compile(r"\baccording to my search\b", re.IGNORECASE),
+    re.compile(r"\bweb search results?\b", re.IGNORECASE),
+    re.compile(r"\bmy search (?:results?|found|shows?)\b", re.IGNORECASE),
+    re.compile(r"\bafter searching\b", re.IGNORECASE),
+    re.compile(r"\bbased on (?:my|the) (?:web )?search\b", re.IGNORECASE),
+)
+
+_CORRECTIVE_NOTICE = (
+    "Correction: no tool was executed during this turn. Your previous "
+    "response claimed you searched, looked something up, or used search "
+    "results, but no tool call actually occurred. Provide a corrected "
+    "final answer that does not claim any tool, search, or external "
+    "lookup was performed. Answer directly from what you already know, "
+    "or say plainly that you don't have enough information -- do not "
+    "reference a search or tool that did not happen."
+)
+
+
+def _claims_unverified_tool_use(text: str) -> bool:
+    return any(p.search(text) for p in _UNVERIFIED_TOOL_CLAIM_PATTERNS)
 
 
 class Agent:
@@ -186,6 +249,10 @@ class Agent:
         if remember_state is not None:
             return self._finalize(remember_state, run_id, run_start, session_id)
 
+        identity_state = self._maybe_handle_identity_query(user_request)
+        if identity_state is not None:
+            return self._finalize(identity_state, run_id, run_start, session_id)
+
         decision = self._router.route(user_request, [])
         context, retrieval_latency_seconds = self._assemble_context(user_request, session_id, decision.category.value)
 
@@ -200,9 +267,30 @@ class Agent:
         state.retrieval_latency_seconds = retrieval_latency_seconds
 
         tool_specs = context.tool_specs
+        corrected_unverified_claim = False
 
         while state.iteration < self._max_iterations:
             state.iteration += 1
+
+            if state.iteration > 1:
+                # Dynamic tool availability (V1.1 corrective pass): what
+                # was offered for iteration 1 was computed before any
+                # tool had executed. Recompute now that state.tool_results
+                # reflects what actually happened -- e.g. a calculation
+                # tool withheld until a file-reading tool actually
+                # returned real data (see app.context.local module
+                # docstring, i2_multi_step_min_then_multiply).
+                succeeded_tool_names = frozenset(
+                    tr.tool_call.name for tr in state.tool_results if tr.success
+                )
+                tool_specs = self._context_manager.select_tools(
+                    user_request=user_request,
+                    available_tools=self._tool_registry.list_tools(),
+                    task_category=state.task_category,
+                    has_relevant_memory=bool(state.included_memory_ids),
+                    rag_top_score=context.rag_top_score,
+                    succeeded_tool_names=succeeded_tool_names,
+                )
 
             try:
                 response = decision.provider.chat(
@@ -216,6 +304,24 @@ class Agent:
                 return self._finalize(state, run_id, run_start, session_id)
 
             if not response.tool_calls:
+                if (
+                    not state.tool_calls  # no tool executed anywhere in this run
+                    and not corrected_unverified_claim
+                    and _claims_unverified_tool_use(response.content)
+                ):
+                    # Bounded, one-shot correction (see module docstring
+                    # and _UNVERIFIED_TOOL_CLAIM_PATTERNS): the flawed
+                    # response is kept in the internal message trace for
+                    # continuity but never surfaces as final_response, so
+                    # the user never sees the false claim. Not a rewrite
+                    # of the model's words -- a fresh regeneration with
+                    # explicit corrective context.
+                    corrected_unverified_claim = True
+                    logger.warning("unverified tool-use claim detected with no tool executed; correcting once")
+                    state.messages.append(Message(role=Role.ASSISTANT, content=response.content))
+                    state.messages.append(Message(role=Role.SYSTEM, content=_CORRECTIVE_NOTICE))
+                    continue
+
                 state.messages.append(Message(role=Role.ASSISTANT, content=response.content))
                 state.final_response = response.content
                 state.status = AgentStatus.SUCCESS
@@ -312,8 +418,27 @@ class Agent:
         if not fact:
             return None
 
-        stored = self._safe_call("store_memory", self._memory_store.store_memory, fact, "other", "nl_trigger")
-        if stored is None:
+        # V1.2.1: a compound statement ("your name is X, my name is Y,
+        # my friend name is Z.") splits into independently-classified
+        # clauses -- each becomes its own MemoryRecord, e.g.
+        # ASSISTANT_IDENTITY + USER_IDENTITY + RELATIONSHIP from one
+        # trigger, instead of one unclassifiable blob. A single-clause
+        # fact is a one-item list here, identical to V1.2 behavior.
+        stored_contents: list[str] = []
+        for clause in classify_memory_facts(fact):
+            stored = self._safe_call(
+                "store_memory",
+                self._memory_store.store_memory,
+                clause.content,
+                clause.classified.category_label,
+                "nl_trigger",
+                memory_type=clause.classified.memory_type,
+                structured_data=clause.classified.structured_data,
+            )
+            if stored is not None:
+                stored_contents.append(clause.content)
+
+        if not stored_contents:
             return None  # storage failed -- fall through to the normal LLM path instead of a false confirmation
 
         state = AgentState(
@@ -323,7 +448,25 @@ class Agent:
                 Message(role=Role.USER, content=user_request),
             ],
         )
-        state.final_response = f"Got it -- I'll remember: {fact}"
+        state.final_response = "Got it -- I'll remember: " + "; ".join(stored_contents)
+        state.status = AgentStatus.SUCCESS
+        return state
+
+    def _maybe_handle_identity_query(self, user_request: str) -> AgentState | None:
+        if self._memory_store is None:
+            return None
+        answer = self._safe_call("resolve_identity_query", resolve_identity_query, user_request, self._memory_store)
+        if answer is None:
+            return None
+
+        state = AgentState(
+            request=user_request,
+            messages=[
+                Message(role=Role.SYSTEM, content=self._system_prompt),
+                Message(role=Role.USER, content=user_request),
+            ],
+        )
+        state.final_response = answer
         state.status = AgentStatus.SUCCESS
         return state
 
@@ -375,12 +518,12 @@ class Agent:
         self._safe_call("log_tool_execution", self._execution_logger.log_tool_execution, log_record)
 
     @staticmethod
-    def _safe_call(description, fn, *args):
+    def _safe_call(description, fn, *args, **kwargs):
         # Memory/logging are best-effort: a DB failure should degrade to
         # "no persistence this turn," never crash the agent or corrupt
         # the answer already produced. See docs/security.md.
         try:
-            return fn(*args)
+            return fn(*args, **kwargs)
         except Exception as exc:
             logger.warning("memory/logging operation '%s' failed: %s", description, exc)
             return None

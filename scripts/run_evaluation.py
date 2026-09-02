@@ -1,20 +1,3 @@
-"""
-Runs the Phase 6 benchmark (app/evaluation/benchmark.json) against the
-REAL production Agent -- the same wiring app.main.build_agent() gives
-the CLI (real Ollama, real tools, real RAG pipeline), just pointed at a
-fresh, isolated SQLite DB + FAISS index for this run so results are
-reproducible and don't depend on or pollute whatever state a live CLI
-session has accumulated. Source documents still come from the real,
-version-controlled data/documents/ directory -- only the resulting
-index/metadata is isolated per run.
-
-Usage: .venv/bin/python scripts/run_evaluation.py
-
-Output:
-  evaluation_results/run_<timestamp>.json   full raw results + summary
-  evaluation_results/latest_summary.json    summary + metadata only
-  a human-readable report printed to stdout
-"""
 
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 {
   "metadata": {
     "timestamp": "20261216T141816Z",
-    "git_commit": "95c7da0328c2821671c69b78ce1efb0f0532eab9",
+    "git_commit": "c5eb3fa5765e21441d3de5c07a90aa52ed284319",
     "provider": "Ollama",
     "model_name": "qwen2.5:7b-instruct",
     "embedding_model": "all-MiniLM-L6-v2",

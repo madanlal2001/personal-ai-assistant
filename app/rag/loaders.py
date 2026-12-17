@@ -20,6 +20,8 @@ than an empty one with a guessed number).
 from __future__ import annotations
 
 import json
+import re
+from collections import Counter
 from pathlib import Path
 
 from app.rag.base import DocumentLoader, LoadedSection
@@ -68,6 +70,41 @@ class JSONLoader(DocumentLoader):
         return [LoadedSection(text=pretty)] if pretty.strip() else []
 
 
+_EDGE_LINES = 3
+_MIN_PAGES_FOR_HEADER = 3
+
+
+def _header_key(line: str) -> str:
+    # Page numbers differ from page to page; everything else must match.
+    return re.sub(r"\d+", "#", " ".join(line.split()))
+
+
+def strip_running_headers(pages: list[str]) -> list[str]:
+    """Remove lines repeated at the top or bottom of most pages (journal
+    name, page number). Left in, they became tiny chunks that outranked
+    the real text: one paper's header took 3 of 4 retrieval slots."""
+    split = [[line for line in page.splitlines() if line.strip()] for page in pages]
+    counts: Counter[str] = Counter()
+    for lines in split:
+        counts.update({_header_key(line) for line in lines[:_EDGE_LINES] + lines[-_EDGE_LINES:]})
+    needed = max(_MIN_PAGES_FOR_HEADER, len(pages) // 2)
+    # Only words or a bare page number: a row of figures ("#.# #.# #.#")
+    # can repeat as a pattern without being a header.
+    repeated = {
+        key for key, count in counts.items()
+        if count >= needed and (key == "#" or len(re.findall(r"[A-Za-z]", key)) >= 4)
+    }
+
+    cleaned = []
+    for lines in split:
+        last = len(lines) - _EDGE_LINES
+        cleaned.append("\n".join(
+            line for i, line in enumerate(lines)
+            if not ((i < _EDGE_LINES or i >= last) and _header_key(line) in repeated)
+        ))
+    return cleaned
+
+
 class PDFLoader(DocumentLoader):
     def supports(self, path: Path) -> bool:
         return path.suffix.lower() == ".pdf"
@@ -77,8 +114,9 @@ class PDFLoader(DocumentLoader):
 
         reader = PdfReader(str(path))
         sections: list[LoadedSection] = []
-        for i, page in enumerate(reader.pages):
-            text = (page.extract_text() or "").strip()
+        pages = strip_running_headers([page.extract_text() or "" for page in reader.pages])
+        for i, page_text in enumerate(pages):
+            text = page_text.strip()
             if text:  # a page with no extractable text contributes nothing, not a guessed/empty entry
                 sections.append(LoadedSection(text=text, page_number=i + 1))
         return sections

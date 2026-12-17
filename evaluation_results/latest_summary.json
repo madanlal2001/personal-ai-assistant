@@ -1,15 +1,15 @@
 {
   "metadata": {
-    "timestamp": "20260823T065043Z",
-    "git_commit": "e30861bac8cfe7a98c7289dcd53da9a6753c7ad5",
+    "timestamp": "20261216T145032Z",
+    "git_commit": "95c7da0328c2821671c69b78ce1efb0f0532eab9",
     "provider": "Ollama",
-    "model_name": "qwen2.5:3b-instruct",
+    "model_name": "qwen2.5:7b-instruct",
     "embedding_model": "all-MiniLM-L6-v2",
     "benchmark_version": "1.0",
     "num_tasks": 29,
     "environment": {
       "python_version": "3.13.12",
-      "platform": "Linux-6.17.0-29-generic-x86_64-with-glibc2.39"
+      "platform": "Linux-7.0.0-38-generic-x86_64-with-glibc2.39"
     },
     "configuration": {
       "max_conversation_messages": 12,
@@ -32,19 +32,19 @@
       "n": 29
     },
     "unnecessary_tool_call_rate": {
-      "value": 0.069,
+      "value": 0.0345,
       "n": 29
     },
     "tool_execution_success_rate": {
-      "value": 0.8333,
-      "n": 18
+      "value": 0.8235,
+      "n": 17
     },
     "rag_recall_at_k": {
       "value": 1.0,
       "n": 4
     },
     "rag_recall_at_1": {
-      "value": 1.0,
+      "value": 0.3333,
       "n": 3
     },
     "rag_source_correctness": {
@@ -60,19 +60,19 @@
       "n": 19
     },
     "avg_iterations": {
-      "value": 1.6207,
+      "value": 1.5862,
       "n": 29
     },
     "avg_latency_seconds": {
-      "value": 12.8318,
+      "value": 24.4755,
       "n": 29
     },
     "avg_tool_execution_latency_seconds": {
-      "value": 0.0648,
-      "n": 15
+      "value": 0.0675,
+      "n": 14
     },
     "avg_retrieval_latency_seconds": {
-      "value": 0.4148,
+      "value": 0.2868,
       "n": 29
     },
     "error_rate": {
@@ -82,7 +82,8 @@
     "failure_category_breakdown": {
       "correct": 18,
       "not_evaluated": 9,
-      "unnecessary_tool": 2
+      "unnecessary_tool": 1,
+      "wrong_tool": 1
     },
     "category_breakdown": {
       "arithmetic": {
@@ -128,20 +129,20 @@
       },
       "long_term_memory": {
         "n": 3,
-        "success_rate": 0.5,
+        "success_rate": 1.0,
         "n_scored": 2,
         "failure_categories": {
-          "unnecessary_tool": 1,
-          "correct": 1,
+          "correct": 2,
           "not_evaluated": 1
         }
       },
       "multi_step": {
         "n": 2,
-        "success_rate": 1.0,
+        "success_rate": 0.5,
         "n_scored": 2,
         "failure_categories": {
-          "correct": 2
+          "correct": 1,
+          "wrong_tool": 1
         }
       },
       "negative_no_tool": {

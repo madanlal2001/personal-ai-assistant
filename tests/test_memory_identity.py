@@ -15,6 +15,7 @@ import pytest
 from app.memory.classifier import classify_memory, classify_memory_facts
 from app.memory.identity import resolve_identity_query
 from app.memory.sqlite_store import SQLiteMemoryStore
+from tests.fakes import FakeMemoryStore
 
 
 @pytest.fixture
@@ -225,3 +226,14 @@ def test_friend_question_never_surfaces_assistant_or_user_identity_as_the_friend
     # Exact equality is the real assertion -- "X"/"Y" substring checks
     # would be unreliable here since "Your" legitimately contains "Y".
     assert answer == "Your friend is Z."
+
+
+def test_space_before_question_mark_and_name_of_phrasing():
+    # Exact phrasings from a real session that fell through to the model,
+    # which then gave the wrong friend's name.
+    store = FakeMemoryStore()
+    store.store_memory("my friend name is Z", "relationship", "test", memory_type="RELATIONSHIP",
+                       structured_data={"subject": "Z", "relationship": "friend"})
+    for question in ("who is my friend ?", "what is name of my friend ?", "what is the name of my friend?",
+                     "what is my friend name ?"):
+        assert resolve_identity_query(question, store) == "Your friend is Z."

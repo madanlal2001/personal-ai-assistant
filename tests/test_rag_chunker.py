@@ -78,3 +78,18 @@ def test_no_empty_chunks_even_with_whitespace_boundaries():
     chunks = chunk_text(text, document_id="doc1", chunk_size=10, overlap=2)
 
     assert all(c.text.strip() for c in chunks)
+
+
+def test_chunks_start_and_end_on_whole_words():
+    text = " ".join(f"word{i} critical temperature range." for i in range(120))
+    words = set(text.split())
+    chunks = chunk_text(text, "doc", chunk_size=200, overlap=30)
+    assert len(chunks) > 3
+    assert all(set(c.text.split()) <= words for c in chunks)
+    assert all(len(c.text) <= 200 for c in chunks)
+    assert chunks[-1].text.endswith("word119 critical temperature range.")
+
+
+def test_text_without_spaces_still_terminates():
+    chunks = chunk_text("x" * 1000, "doc", chunk_size=100, overlap=20)
+    assert "".join(c.text for c in chunks).count("x") >= 1000

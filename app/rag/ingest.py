@@ -34,6 +34,16 @@ from app.rag.document_store import RAGDocumentStore
 DEFAULT_MAX_DOCUMENT_SIZE_BYTES = 10 * 1024 * 1024  # matches FileTool's MAX_FILE_SIZE_BYTES
 
 
+# Change this whenever text extraction or chunking changes. It is part of
+# the stored hash, so documents indexed the old way count as changed and
+# are re-indexed by the next /ingest.
+INDEX_FORMAT = b"2"
+
+
+def _content_hash(raw_bytes: bytes) -> str:
+    return hashlib.sha256(INDEX_FORMAT + b"\0" + raw_bytes).hexdigest()
+
+
 class IngestPathError(Exception):
     """Raised for a rejected (unsafe) ingestion path."""
 
@@ -120,6 +130,25 @@ class DocumentIngestionService:
         report.total_seconds = round(time.monotonic() - start, 4)
         return report
 
+    def pending_files(self) -> list[str]:
+        """Supported files that are new or changed since they were last
+        indexed. Compares content hashes only; embeds nothing."""
+        pending = []
+        for path in sorted(self._base_dir.rglob("*")):
+            if not path.is_file() or self._find_loader(path) is None:
+                continue
+            try:
+                if path.stat().st_size > self._max_document_size_bytes:
+                    continue
+                content_hash = _content_hash(path.read_bytes())
+            except OSError:
+                continue
+            relative_path = str(path.relative_to(self._base_dir))
+            existing = self._document_store.find_active_document_by_path(relative_path)
+            if existing is None or existing.content_hash != content_hash:
+                pending.append(relative_path)
+        return pending
+
     def _resolve_safe_path(self, requested_path: str) -> Path:
         if not requested_path or not requested_path.strip():
             raise IngestPathError("path must not be empty")
@@ -156,7 +185,7 @@ class DocumentIngestionService:
         except OSError as exc:
             return FileIngestResult(path=relative_path, status="error", error=str(exc))
 
-        content_hash = hashlib.sha256(raw_bytes).hexdigest()
+        content_hash = _content_hash(raw_bytes)
         existing = self._document_store.find_active_document_by_path(relative_path)
         if existing is not None and existing.content_hash == content_hash:
             return FileIngestResult(path=relative_path, status="skipped_unchanged")

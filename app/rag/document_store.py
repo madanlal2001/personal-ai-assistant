@@ -138,6 +138,13 @@ class RAGDocumentStore:
         )
         return chunk, metadata
 
+    def get_chunks_for_document(self, document_id: str) -> list[Chunk]:
+        rows = self._conn.execute(
+            "SELECT chunk_id, document_id, text, chunk_index, page_number "
+            "FROM rag_chunks WHERE document_id = ? ORDER BY chunk_index", (document_id,),
+        ).fetchall()
+        return [Chunk(chunk_id=r[0], document_id=r[1], text=r[2], chunk_index=r[3], page_number=r[4]) for r in rows]
+
     def list_active_documents(self) -> list[DocumentMetadata]:
         rows = self._conn.execute(
             "SELECT document_id, filename, path, file_type, ingestion_timestamp, content_hash, page_count, active "

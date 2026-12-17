@@ -200,6 +200,12 @@ _CORRECTIVE_NOTICE = (
 )
 
 
+_EMPTY_RESPONSE_MESSAGE = (
+    "The model returned an empty answer, even after a second try. Please ask "
+    "again in different words, or type /new to start a fresh conversation."
+)
+
+
 def _claims_unverified_tool_use(text: str) -> bool:
     return any(p.search(text) for p in _UNVERIFIED_TOOL_CLAIM_PATTERNS)
 
@@ -268,6 +274,8 @@ class Agent:
 
         tool_specs = context.tool_specs
         corrected_unverified_claim = False
+        retried_empty_response = False
+        prompt_length = len(context.messages)
 
         while state.iteration < self._max_iterations:
             state.iteration += 1
@@ -301,6 +309,25 @@ class Agent:
                 state.errors.append(str(exc))
                 state.status = AgentStatus.ERROR
                 state.final_response = "The assistant could not complete this request due to a provider error."
+                return self._finalize(state, run_id, run_start, session_id)
+
+            if not response.tool_calls and not response.content.strip():
+                # Observed with qwen2.5:7b: given a long conversation it
+                # wrote a tool call Ollama could not parse and silently
+                # dropped, leaving no text and no call. The same prompt
+                # fails the same way every time, so retry once WITHOUT the
+                # conversation history, keeping any tool results so far.
+                if not retried_empty_response:
+                    retried_empty_response = True
+                    logger.warning("empty model response; retrying once without conversation history")
+                    fresh, _ = self._assemble_context(user_request, None, decision.category.value)
+                    state.messages = fresh.messages + state.messages[prompt_length:]
+                    prompt_length = len(fresh.messages)
+                    state.included_history_count = 0
+                    continue
+                state.errors.append("model returned an empty response twice")
+                state.status = AgentStatus.ERROR
+                state.final_response = _EMPTY_RESPONSE_MESSAGE
                 return self._finalize(state, run_id, run_start, session_id)
 
             if not response.tool_calls:

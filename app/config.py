@@ -36,6 +36,7 @@ class Settings:
     rag_top_k: int
     rag_score_threshold: float
     rag_max_document_size_bytes: int
+    notes_dir: str = ""  # empty = personal notes feature off
 
 
 def load_settings() -> Settings:
@@ -57,4 +58,5 @@ def load_settings() -> Settings:
         rag_top_k=int(os.getenv("RAG_TOP_K", "4")),
         rag_score_threshold=float(os.getenv("RAG_SCORE_THRESHOLD", "0.3")),
         rag_max_document_size_bytes=int(os.getenv("RAG_MAX_DOCUMENT_SIZE_BYTES", str(10 * 1024 * 1024))),
+        notes_dir=os.getenv("NOTES_DIR", "").strip(),
     )

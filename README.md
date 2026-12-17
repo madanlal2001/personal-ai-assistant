@@ -335,6 +335,16 @@ multi-page PDF ingestion and page-number attribution).
   controlled, what isn't yet — e.g. no automatic filtering of
   secret-shaped text).
 
+## Personal notes (read-only)
+
+Set `NOTES_DIR` in `.env` to a folder of `.md`/`.txt` notes, then ask
+things like "What should I focus on this week?", or use `/notes`,
+`/notes <question>` and `/review` (reviews the last 7 files in
+`daily_logs/`, named by date). Notes are read live from disk and never
+written. These questions run with no tools, so they cannot trigger a web
+search. Answers are saved in the local conversation history like any
+other chat. Code: `app/notes.py`.
+
 ## ContextManager (Phase 5A)
 
 Sits between Agent's raw conversation/memory candidates and the LLM.

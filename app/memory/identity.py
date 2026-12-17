@@ -63,6 +63,9 @@ _WHO_S_MY_ROLE = re.compile(r"\bwho'?s my (\w+)\??$", re.IGNORECASE)
 # extract_relationship_word normalizes "friend's"/"friend" -> "friend".
 _WHAT_IS_MY_ROLE_NAME = re.compile(r"\bwhat(?:'s| is) my ([\w\s']+?) name\??$", re.IGNORECASE)
 
+# "what is the name of my friend" / "what is name of my friend".
+_WHAT_IS_NAME_OF_MY_ROLE = re.compile(r"\bwhat(?:'s| is) (?:the )?name of my ([\w\s-]+)$", re.IGNORECASE)
+
 # "who is Madan?" -- a specific, capitalized name. Requiring the NAME
 # (not "who"/"is") to be capitalized is what keeps this from colliding
 # with "who is my friend" (lowercase "my"), without a more fragile
@@ -77,7 +80,10 @@ def resolve_identity_query(text: str, memory_store: MemoryStore) -> str | None:
     """Return a deterministic answer if `text` is a high-confidence
     identity or relationship question structured memory can actually
     resolve, else None (caller falls through to the normal path)."""
-    text = text.strip()
+    # Drop trailing punctuation *and the space before it*: "who is my
+    # friend ?" used to miss every end-anchored pattern below, fall
+    # through to the model, and get a wrong name back.
+    text = re.sub(r"[\s?.!/]+$", "", text.strip())
 
     if any(p.search(text) for p in _ASSISTANT_NAME_QUERY_PATTERNS):
         identity = memory_store.get_latest_assistant_identity("name")
@@ -94,7 +100,7 @@ def resolve_identity_query(text: str, memory_store: MemoryStore) -> str | None:
         return f"Your name is {name}." if name else None
 
     role = None
-    name_match = _WHAT_IS_MY_ROLE_NAME.search(text)
+    name_match = _WHAT_IS_MY_ROLE_NAME.search(text) or _WHAT_IS_NAME_OF_MY_ROLE.search(text)
     if name_match:
         role = extract_relationship_word(name_match.group(1))
     if role is None:

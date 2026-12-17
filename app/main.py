@@ -37,6 +37,15 @@ from app.memory.classifier import classify_memory_facts
 from app.memory.sqlite_store import SQLiteMemoryStore
 from app.models.providers.ollama import OllamaProvider
 from app.models.router import ModelRouter
+from app.notes import (
+    MAX_NOTES,
+    NOTES_SYSTEM_PROMPT,
+    NotesFolder,
+    NotesRetriever,
+    format_notes_status,
+    is_notes_question,
+    is_review_request,
+)
 from app.rag.document_store import RAGDocumentStore
 from app.rag.embeddings import LocalEmbeddingProvider
 from app.rag.ingest import DocumentIngestionService, IngestReport
@@ -60,6 +69,8 @@ from app.tools.registry import ToolRegistry
 # regardless of logger level, so quieting them here does not hide failures.
 _NOISY_THIRD_PARTY_LOGGERS = (
     "httpx",
+    "httpx2",
+    "pypdf",  # per-font "fontTools is required" notices
     "httpcore",
     "huggingface_hub",
     "sentence_transformers",
@@ -179,6 +190,9 @@ Commands:
   /memory delete <id>    delete a long-term memory by id -- accepts either
                          "/memory delete 3" or "/memory delete #3"
   /ingest <path>          index a file or directory (relative to data/documents/) for RAG
+  /notes                  list your personal notes (read-only, needs NOTES_DIR)
+  /notes <question>       answer a question from your notes, without any tools
+  /review                 review your most recent daily logs
   /status                 show the active model, provider, and storage locations
   /time                   show the actual local system date/time
   /privacy                explain what is and isn't stored, and what leaves this machine
@@ -250,6 +264,76 @@ def build_agent() -> tuple[Agent, OllamaProvider, MemoryStore, DocumentIngestion
         max_rag_chunks=settings.rag_top_k,
     )
     return agent, provider, memory_store, ingestion_service
+
+
+def build_notes_agent(settings, provider, memory_store: MemoryStore, folder: NotesFolder) -> tuple[Agent, NotesRetriever]:
+    """A second Agent for questions about the user's private notes. Its
+    ToolRegistry is empty on purpose, so note content can never reach
+    web_search. Old conversation and memories are left out to keep the
+    prompt small; the exchange itself is still saved and logged."""
+    retriever = NotesRetriever(folder)
+    agent = Agent(
+        router=ModelRouter(provider=provider, default_model=settings.ollama_model),
+        tool_registry=ToolRegistry(),
+        system_prompt=NOTES_SYSTEM_PROMPT,
+        memory_store=memory_store,
+        execution_logger=SQLiteExecutionLogger(settings.sqlite_db_path),
+        retriever=retriever,
+        max_conversation_messages=0,
+        max_memory_results=0,
+        max_rag_chunks=MAX_NOTES,
+    )
+    return agent, retriever
+
+
+def _handle_notes_input(
+    user_input: str, folder: NotesFolder | None, notes_agent: Agent | None,
+    retriever: NotesRetriever | None, session_id: str,
+) -> bool:
+    """Handle /notes, /review and plain-English questions about the
+    user's notes. Returns True if the input was handled."""
+    is_command = user_input in ("/notes", "/review") or user_input.startswith("/notes ")
+    if folder is None or not folder.exists:
+        if is_command:
+            print("Notes are not connected. Set NOTES_DIR in .env to your notes folder.")
+        return is_command
+
+    if user_input == "/notes":
+        print(format_notes_status(folder))
+        return True
+
+    if user_input == "/review" or is_review_request(user_input):
+        if not folder.recent_logs():
+            print("assistant> There are no daily logs to review yet. Add one per day in "
+                  "daily_logs/, named by date (for example 2026-12-16.md).")
+            return True
+        question = folder.review_request()
+    elif user_input.startswith("/notes "):
+        question = user_input[len("/notes "):].strip()
+    elif is_notes_question(user_input):
+        question = user_input
+    else:
+        return False
+
+    if not folder.notes():
+        print("assistant> Your notes are all empty so far, so there is nothing to answer from.")
+        return True
+
+    retriever.last_used = []
+    _print_agent_result(notes_agent.run(question, session_id=session_id))
+    if retriever.last_used:
+        print("  [notes read: " + ", ".join(
+            f"{n.path} ({n.modified.isoformat()}{', beginning only' if n.partial else ''})" for n in retriever.last_used) + "]")
+    return True
+
+
+def _print_agent_result(state) -> None:
+    if state.status == AgentStatus.SUCCESS:
+        print(f"assistant> {state.final_response}")
+    else:
+        print(f"assistant> [{state.status.value}] {state.final_response}")
+        for err in state.errors:
+            print(f"  (error: {err})", file=sys.stderr)
 
 
 def _resume_or_create_session(memory_store: MemoryStore) -> str:
@@ -360,11 +444,42 @@ def _print_ingest_report(report: IngestReport, settings) -> None:
             print(f"  [error] {r.path}: {r.error}")
 
 
+def _normalize_ingest_path(requested: str, documents_dir: str) -> str:
+    """Accept the paths people naturally type or paste -- quoted, absolute,
+    or starting with data/documents/ -- when they point inside the
+    documents folder. Anything else is passed on unchanged, so
+    DocumentIngestionService still makes the actual safety decision."""
+    requested = requested.strip().strip("'\"")
+    base = Path(documents_dir).resolve()
+    if not requested or (not Path(requested).is_absolute() and (base / requested).exists()):
+        return requested
+    candidate = Path(requested).expanduser().resolve()
+    if candidate == base or base in candidate.parents:
+        return str(candidate.relative_to(base))
+    return requested
+
+
+def _handle_ingest_command(path: str, ingestion_service: DocumentIngestionService, settings) -> None:
+    path = _normalize_ingest_path(path, settings.documents_dir)
+    report = ingestion_service.ingest_path(path)
+    _print_ingest_report(report, settings)
+    if report.errors and not report.documents_ingested:
+        print(f"Only files inside {Path(settings.documents_dir).resolve()} can be indexed. "
+              "Copy your file there, then type: /ingest .")
+        if settings.notes_dir:
+            print("Your personal notes don't need indexing: just ask, or use /notes <question>.")
+
+
+def _print_pending_files(ingestion_service: DocumentIngestionService) -> None:
+    pending = ingestion_service.pending_files()
+    if pending:
+        print(f"Not indexed yet, or changed: {', '.join(pending)}. Type /ingest . so I can answer questions about them.")
+
+
 def run_ingest(path: str) -> None:
     settings = load_settings()
     _, _, _, ingestion_service = build_agent()
-    report = ingestion_service.ingest_path(path)
-    _print_ingest_report(report, settings)
+    _handle_ingest_command(path, ingestion_service, settings)
 
 
 def run_chat_loop() -> None:
@@ -379,10 +494,18 @@ def run_chat_loop() -> None:
         )
         sys.exit(1)
 
+    notes_folder = notes_agent = notes_retriever = None
+    if settings.notes_dir:
+        notes_folder = NotesFolder(settings.notes_dir)
+        notes_agent, notes_retriever = build_notes_agent(settings, provider, memory_store, notes_folder)
+        if not notes_folder.exists:
+            print(f"Warning: NOTES_DIR not found: {settings.notes_dir}", file=sys.stderr)
+
     session_id = _resume_or_create_session(memory_store)
 
     print("Personal AI Assistant (Phase 5B: local RAG).")
     print(f"Session {session_id[:8]}... resumed. Type /help for commands, /exit to quit.")
+    _print_pending_files(ingestion_service)
 
     while True:
         try:
@@ -416,8 +539,7 @@ def run_chat_loop() -> None:
             print("usage: /ingest <path> (relative to data/documents/, or '.' for the whole directory)")
             continue
         if user_input.startswith("/ingest "):
-            report = ingestion_service.ingest_path(user_input[len("/ingest "):].strip())
-            _print_ingest_report(report, settings)
+            _handle_ingest_command(user_input[len("/ingest "):], ingestion_service, settings)
             continue
         if user_input == "/status":
             print(format_status(settings))
@@ -432,14 +554,18 @@ def run_chat_loop() -> None:
         if _handle_natural_language_status_query(memory_store, session_id, user_input, settings):
             continue
 
+        if _handle_notes_input(user_input, notes_folder, notes_agent, notes_retriever, session_id):
+            continue
+
+        if user_input.startswith("/"):
+            # Never send a mistyped command to the model: it plays along
+            # and gives a made-up answer instead of an error.
+            print(f"Unknown command: {user_input.split()[0]}. Type /help to see the commands.")
+            continue
+
         state = agent.run(user_input, session_id=session_id)
 
-        if state.status == AgentStatus.SUCCESS:
-            print(f"assistant> {state.final_response}")
-        else:
-            print(f"assistant> [{state.status.value}] {state.final_response}")
-            for err in state.errors:
-                print(f"  (error: {err})", file=sys.stderr)
+        _print_agent_result(state)
 
 
 if __name__ == "__main__":

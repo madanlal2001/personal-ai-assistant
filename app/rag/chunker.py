@@ -14,10 +14,35 @@ one of the two chunks, without doubling storage/embedding cost the way
 
 from __future__ import annotations
 
+import re
+
 from app.rag.base import Chunk
 
 DEFAULT_CHUNK_SIZE_CHARS = 800
 DEFAULT_CHUNK_OVERLAP_CHARS = 100
+
+
+# A chunk may end up to this fraction early to finish a sentence or line.
+_MAX_EARLY_END = 0.25
+
+
+def _break_point(text: str, start: int, end: int) -> int:
+    """Best place to end a chunk at or before `end`: after a sentence,
+    else a line, else a word. Falls back to `end` (one very long word)."""
+    earliest = max(start + 1, end - int((end - start) * _MAX_EARLY_END))
+    window = text[earliest:end]
+    for pattern in (r"[.!?]\s", r"\n", r"\s"):
+        matches = list(re.finditer(pattern, window))
+        if matches:
+            return earliest + matches[-1].end()
+    return end
+
+
+def _word_start(text: str, position: int, limit: int) -> int:
+    """Move forward to the start of the next word, but never past `limit`."""
+    while position < limit and not text[position - 1].isspace():
+        position += 1
+    return position
 
 
 def chunk_text(
@@ -55,6 +80,8 @@ def chunk_text(
     text_len = len(text)
     while start < text_len:
         end = min(start + chunk_size, text_len)
+        if end < text_len:
+            end = _break_point(text, start, end)
         piece = text[start:end].strip()
         if piece:  # never emit an empty chunk (e.g. a boundary landing on whitespace)
             chunks.append(
@@ -69,6 +96,6 @@ def chunk_text(
             idx += 1
         if end >= text_len:
             break
-        start = end - overlap
+        start = _word_start(text, max(end - overlap, start + 1), end)
 
     return chunks

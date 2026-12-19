@@ -101,7 +101,7 @@ my friend", "who is <Name>") are resolved directly from that structured
 memory when it actually contains the answer -- see
 app.memory.identity.resolve_identity_query. This exists because the
 LLM was found to conflate the user's own stored identity with an
-unrelated question about someone else (e.g. "My name is Madan" being
+unrelated question about someone else (e.g. "My name is Arjun" being
 read as answering "what is my friend's name?") when both were only
 ever unstructured prose in the same context block; deterministically
 resolving these specific, high-confidence shapes removes the ambiguity

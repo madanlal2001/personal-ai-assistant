@@ -306,11 +306,11 @@ match: a small fixed stopword set is now excluded from overlap scoring
 **V1.2** adds structured semantic metadata alongside this unchanged
 keyword-overlap retrieval, to fix a different, confirmed problem:
 `retrieve_memories` has no way to tell the LLM *who a fact is about* --
-a memory "My name is Madan." and a question "What is my friend's
+a memory "My name is Arjun." and a question "What is my friend's
 name?" would both surface via plain keyword overlap on "name", with
 nothing distinguishing the user's own identity from an unrelated
 question about someone else. Reproduced directly (not a hypothesis):
-the model answered "The name of your friend is Madan," conflating the
+the model answered "The name of your friend is Arjun," conflating the
 two.
 
 - **Classification** (`app/memory/classifier.py`): a fact written via
@@ -318,8 +318,8 @@ two.
   deterministically (narrow regex, no LLM, no embeddings), into one of
   `USER_IDENTITY`, `USER_ATTRIBUTE`, `PERSON_ENTITY`, `RELATIONSHIP`,
   `GENERAL_PERSONAL_FACT`, or `UNKNOWN`. Deliberately conservative: a
-  relationship is only recognized from an explicit statement ("Rahil is
-  my friend"), never inferred from an unrelated mention ("Rahil called
+  relationship is only recognized from an explicit statement ("Priya is
+  my friend"), never inferred from an unrelated mention ("Priya called
   me yesterday") -- the latter classifies as `UNKNOWN`, identical to
   pre-V1.2 behavior. Result is stored as two new columns on the
   existing `memories` table (`memory_type`, `structured_data` -- JSON),
@@ -335,12 +335,12 @@ two.
   is my name" / "who am I" (from `USER_IDENTITY`), "who is my `<role>`"
   / "what is my `<role>`'s name" (from `RELATIONSHIP`, matched by role),
   and "who is `<Name>`" (checked against both). Conflict policy for
-  contradictory identity facts ("My name is Madan." then later "My name
+  contradictory identity facts ("My name is Arjun." then later "My name
   is Rahul.") is **newest explicit statement wins** -- the structured
   lookups are newest-first by id, no vector similarity, no averaging.
   Anything not confidently resolved returns `None` and falls through to
   the normal LLM/keyword-retrieval path unchanged -- critically, this
-  includes genuinely unknown people ("Who is Rahil?" with no Rahil
+  includes genuinely unknown people ("Who is Priya?" with no Priya
   memory), which already answered honestly before V1.2 and is
   untouched by this module; it never asserts an entity is unknown, it
   simply doesn't intercept the question.

@@ -157,20 +157,20 @@ def test_failed_write_does_not_block_subsequent_writes(store):
 
 
 def test_broad_query_retrieves_stored_memory_with_no_keyword_overlap(store):
-    # "My name is Madan." shares literally zero words with "What do you
+    # "My name is Arjun." shares literally zero words with "What do you
     # know about me?" -- this is the exact scenario that failed in manual
     # testing: pure keyword-overlap scoring returns nothing here no matter
     # what's stored.
-    store.store_memory("My name is Madan.", "identity", "cli_explicit")
+    store.store_memory("My name is Arjun.", "identity", "cli_explicit")
 
     results = store.retrieve_memories("what do you know about me?", limit=5)
 
     assert len(results) == 1
-    assert "Madan" in results[0].content
+    assert "Arjun" in results[0].content
 
 
 def test_broad_query_retrieves_multiple_memories_bounded_by_limit(store):
-    store.store_memory("My name is Madan.", "identity", "cli_explicit")
+    store.store_memory("My name is Arjun.", "identity", "cli_explicit")
     store.store_memory("My research project is computational refrigerant screening.", "project", "cli_explicit")
     store.store_memory("I prefer concise answers.", "preference", "cli_explicit")
 
@@ -180,7 +180,7 @@ def test_broad_query_retrieves_multiple_memories_bounded_by_limit(store):
 
 
 def test_broad_query_variants_all_trigger_recency_fallback(store):
-    store.store_memory("My name is Madan.", "identity", "cli_explicit")
+    store.store_memory("My name is Arjun.", "identity", "cli_explicit")
 
     for query in [
         "What do you know about me?",
@@ -252,13 +252,13 @@ def test_get_latest_user_identity_returns_none_when_nothing_stored(store):
 
 def test_get_latest_user_identity_returns_stored_identity(store):
     store.store_memory(
-        "My name is Madan.", "identity", "cli_explicit",
+        "My name is Arjun.", "identity", "cli_explicit",
         memory_type="USER_IDENTITY",
-        structured_data={"subject": "user", "attribute": "name", "value": "Madan", "confidence": "high"},
+        structured_data={"subject": "user", "attribute": "name", "value": "Arjun", "confidence": "high"},
     )
     identity = store.get_latest_user_identity()
     assert identity is not None
-    assert identity.structured_data["value"] == "Madan"
+    assert identity.structured_data["value"] == "Arjun"
 
 
 def test_get_latest_user_identity_conflict_policy_newest_wins(store):
@@ -266,9 +266,9 @@ def test_get_latest_user_identity_conflict_policy_newest_wins(store):
     # policy is "newest explicit fact wins," no vector similarity, no
     # silent averaging.
     store.store_memory(
-        "My name is Madan.", "identity", "cli_explicit",
+        "My name is Arjun.", "identity", "cli_explicit",
         memory_type="USER_IDENTITY",
-        structured_data={"subject": "user", "attribute": "name", "value": "Madan", "confidence": "high"},
+        structured_data={"subject": "user", "attribute": "name", "value": "Arjun", "confidence": "high"},
     )
     store.store_memory(
         "My name is Rahul.", "identity", "cli_explicit",
@@ -287,38 +287,38 @@ def test_get_latest_user_identity_ignores_unclassified_memories(store):
 
 
 def test_find_relationships_empty_when_none_stored(store):
-    assert store.find_relationships(entity_name="Rahil") == []
+    assert store.find_relationships(entity_name="Priya") == []
     assert store.find_relationships(relationship="friend") == []
 
 
 def test_find_relationships_by_entity_name(store):
     store.store_memory(
-        "Rahil is my friend.", "relationship", "cli_explicit",
+        "Priya is my friend.", "relationship", "cli_explicit",
         memory_type="RELATIONSHIP",
-        structured_data={"subject": "Rahil", "relationship": "friend", "relationship_to": "user", "confidence": "high"},
+        structured_data={"subject": "Priya", "relationship": "friend", "relationship_to": "user", "confidence": "high"},
     )
-    results = store.find_relationships(entity_name="rahil")  # case-insensitive
+    results = store.find_relationships(entity_name="priya")  # case-insensitive
     assert len(results) == 1
     assert results[0].structured_data["relationship"] == "friend"
 
 
 def test_find_relationships_by_role(store):
     store.store_memory(
-        "Rahil is my friend.", "relationship", "cli_explicit",
+        "Priya is my friend.", "relationship", "cli_explicit",
         memory_type="RELATIONSHIP",
-        structured_data={"subject": "Rahil", "relationship": "friend", "relationship_to": "user", "confidence": "high"},
+        structured_data={"subject": "Priya", "relationship": "friend", "relationship_to": "user", "confidence": "high"},
     )
     results = store.find_relationships(relationship="FRIEND")  # case-insensitive
     assert len(results) == 1
-    assert results[0].structured_data["subject"] == "Rahil"
+    assert results[0].structured_data["subject"] == "Priya"
 
 
 def test_find_relationships_does_not_match_unrelated_mention(store):
     # Item 7 at the storage layer: a plain mention (no RELATIONSHIP
     # memory_type at all, since the classifier never assigns one here)
     # never satisfies a relationship lookup.
-    store.store_memory("Rahil called me yesterday.", "other", "cli_explicit", memory_type="UNKNOWN")
-    assert store.find_relationships(entity_name="Rahil") == []
+    store.store_memory("Priya called me yesterday.", "other", "cli_explicit", memory_type="UNKNOWN")
+    assert store.find_relationships(entity_name="Priya") == []
     assert store.find_relationships(relationship="friend") == []
 
 
@@ -338,7 +338,7 @@ def test_migration_adds_columns_to_pre_v12_database(tmp_path):
         CREATE TABLE memories (id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL,
             category TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
         INSERT INTO memories (content, category, source, created_at, updated_at)
-            VALUES ('My name is Madan.', 'other', 'cli_explicit', 't', 't');
+            VALUES ('My name is Arjun.', 'other', 'cli_explicit', 't', 't');
         """
     )
     conn.commit()
@@ -348,16 +348,16 @@ def test_migration_adds_columns_to_pre_v12_database(tmp_path):
     try:
         memories = migrated_store.list_memories()
         assert len(memories) == 1
-        assert memories[0].content == "My name is Madan."
+        assert memories[0].content == "My name is Arjun."
         assert memories[0].memory_type is None  # legacy row -- unclassified, not an error
         assert migrated_store.get_latest_user_identity() is None  # correctly finds nothing structural
 
         # New writes on the migrated database work normally.
         migrated_store.store_memory(
-            "My name is Madan.", "identity", "cli_explicit",
+            "My name is Arjun.", "identity", "cli_explicit",
             memory_type="USER_IDENTITY",
-            structured_data={"subject": "user", "attribute": "name", "value": "Madan", "confidence": "high"},
+            structured_data={"subject": "user", "attribute": "name", "value": "Arjun", "confidence": "high"},
         )
-        assert migrated_store.get_latest_user_identity().structured_data["value"] == "Madan"
+        assert migrated_store.get_latest_user_identity().structured_data["value"] == "Arjun"
     finally:
         migrated_store.close()

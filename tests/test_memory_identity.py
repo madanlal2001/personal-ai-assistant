@@ -49,16 +49,16 @@ def remember_all(store, fact: str, source: str = "cli_explicit"):
 
 
 def test_what_is_my_name_resolves_from_identity(store):
-    remember(store, "My name is Madan.")
-    assert resolve_identity_query("What is my name?", store) == "Your name is Madan."
+    remember(store, "My name is Arjun.")
+    assert resolve_identity_query("What is my name?", store) == "Your name is Arjun."
 
 
 def test_who_am_i_resolves_from_identity(store):
     # The concrete pre-V1.2 bug: "Who am I?" retrieved zero memories via
     # plain keyword overlap (verified during the audit). Must now
     # resolve directly.
-    remember(store, "My name is Madan.")
-    assert resolve_identity_query("Who am I?", store) == "Your name is Madan."
+    remember(store, "My name is Arjun.")
+    assert resolve_identity_query("Who am I?", store) == "Your name is Arjun."
 
 
 def test_no_identity_stored_returns_none_falls_through(store):
@@ -70,8 +70,8 @@ def test_no_identity_stored_returns_none_falls_through(store):
 
 
 def test_who_is_named_entity_matching_user_identity(store):
-    remember(store, "My name is Madan.")
-    answer = resolve_identity_query("Who is Madan?", store)
+    remember(store, "My name is Arjun.")
+    answer = resolve_identity_query("Who is Arjun?", store)
     assert answer is not None
     assert "you" in answer.lower()
 
@@ -80,38 +80,38 @@ def test_who_is_named_entity_matching_user_identity(store):
 
 
 def test_relationship_stored_and_retrieved_by_role(store):
-    remember(store, "Rahil is my friend.")
-    assert resolve_identity_query("What is my friend's name?", store) == "Your friend is Rahil."
-    assert resolve_identity_query("Who is my friend?", store) == "Your friend is Rahil."
+    remember(store, "Priya is my friend.")
+    assert resolve_identity_query("What is my friend's name?", store) == "Your friend is Priya."
+    assert resolve_identity_query("Who is my friend?", store) == "Your friend is Priya."
 
 
 def test_who_is_named_entity_matching_relationship(store):
-    remember(store, "Rahil is my friend.")
-    answer = resolve_identity_query("Who is Rahil?", store)
-    assert answer == "Rahil is your friend."
+    remember(store, "Priya is my friend.")
+    answer = resolve_identity_query("Who is Priya?", store)
+    assert answer == "Priya is your friend."
 
 
 # -- item 7: no relationship inference (the actual reported bug) ------------
 
 
 def test_reported_bug_friend_question_does_not_surface_user_identity(store):
-    # The exact reported failure: only "My name is Madan." is stored,
+    # The exact reported failure: only "My name is Arjun." is stored,
     # nothing else. "What is my friend's name?" must NEVER answer
-    # "Madan" here -- either a real relationship exists, or the honest
+    # "Arjun" here -- either a real relationship exists, or the honest
     # "I don't have that" answer, never the user's own identity.
-    remember(store, "My name is Madan.")
+    remember(store, "My name is Arjun.")
     answer = resolve_identity_query("What is my friend's name?", store)
     assert answer is not None
-    assert "madan" not in answer.lower()
+    assert "arjun" not in answer.lower()
     assert "don't have" in answer.lower()
 
 
 def test_unrelated_mention_not_treated_as_relationship_for_retrieval(store):
-    remember(store, "My name is Madan.")
-    remember(store, "Rahil called me yesterday.")
+    remember(store, "My name is Arjun.")
+    remember(store, "Priya called me yesterday.")
     answer = resolve_identity_query("What is my friend's name?", store)
     assert answer is not None
-    assert "rahil" not in answer.lower()
+    assert "priya" not in answer.lower()
     assert "don't have" in answer.lower()
 
 
@@ -119,11 +119,11 @@ def test_unrelated_mention_not_treated_as_relationship_for_retrieval(store):
 
 
 def test_who_is_unknown_person_returns_none(store):
-    remember(store, "My name is Madan.")
+    remember(store, "My name is Arjun.")
     # Deterministic resolver must not claim to know -- it returns None
     # and lets the existing (already-correct) LLM path give the honest
     # "no information" answer, exactly as it does today.
-    assert resolve_identity_query("Who is Rahil?", store) is None
+    assert resolve_identity_query("Who is Priya?", store) is None
     assert resolve_identity_query("Who is XYZ123?", store) is None
 
 
@@ -131,7 +131,7 @@ def test_who_is_unknown_person_returns_none(store):
 
 
 def test_conflicting_identity_facts_newest_wins(store):
-    remember(store, "My name is Madan.")
+    remember(store, "My name is Arjun.")
     remember(store, "My name is Rahul.")
     assert resolve_identity_query("What is my name?", store) == "Your name is Rahul."
     assert resolve_identity_query("Who am I?", store) == "Your name is Rahul."
@@ -141,7 +141,7 @@ def test_conflicting_identity_facts_newest_wins(store):
 
 
 def test_identity_memory_preserves_explicit_source(store):
-    record = remember(store, "My name is Madan.")
+    record = remember(store, "My name is Arjun.")
     assert record.source == "cli_explicit"
     assert record.memory_type == "USER_IDENTITY"
 
@@ -150,7 +150,7 @@ def test_identity_memory_preserves_explicit_source(store):
 
 
 def test_ordinary_question_not_intercepted(store):
-    remember(store, "My name is Madan.")
+    remember(store, "My name is Arjun.")
     assert resolve_identity_query("What is the capital of France?", store) is None
 
 
@@ -201,11 +201,11 @@ def test_your_name_never_answers_what_is_my_name(store):
 
 
 def test_legacy_unclassified_identity_does_not_override_newer_structured_identity(store):
-    # Item 12: a legacy/unstructured "My name is Madan." (memory_type=
+    # Item 12: a legacy/unstructured "My name is Arjun." (memory_type=
     # None, as if written before V1.2 or never classified) must not
     # interfere with -- and must not be preferred over -- a newer,
     # properly structured USER_IDENTITY.
-    store.store_memory("My name is Madan.", "other", "cli_explicit")  # legacy, no memory_type
+    store.store_memory("My name is Arjun.", "other", "cli_explicit")  # legacy, no memory_type
     remember(store, "My name is Y.")  # newer, structured
 
     assert resolve_identity_query("What is my name?", store) == "Your name is Y."

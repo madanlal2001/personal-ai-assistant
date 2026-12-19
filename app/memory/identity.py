@@ -4,8 +4,8 @@ structured memory (see app/memory/classifier.py), so the local model
 never has to infer fundamental "who is this person" facts from
 unstructured prose -- the confirmed root cause of V1.2's
 identity-confusion fixes (reproduced directly: "What is my friend's
-name?" surfaced "My name is Madan." via plain keyword overlap on
-"name", with nothing telling the model that Madan is the user, not a
+name?" surfaced "My name is Arjun." via plain keyword overlap on
+"name", with nothing telling the model that Arjun is the user, not a
 friend).
 
 Same design precedent as app/status.py: narrow regex recognition,
@@ -15,8 +15,8 @@ fall through to the normal LLM/retrieval path unaffected. Critically,
 never fabricates or asserts an unknown entity is anything in
 particular; it only ever returns a definite answer when structured
 memory actually contains one. The existing "I don't have information
-about X" behavior for genuinely unknown entities (e.g. "Who is Rahil?"
-with no Rahil memory) already works correctly today and is left
+about X" behavior for genuinely unknown entities (e.g. "Who is Priya?"
+with no Priya memory) already works correctly today and is left
 completely alone by this module -- it simply returns None and lets the
 existing LLM path produce that same honest answer.
 
@@ -66,7 +66,7 @@ _WHAT_IS_MY_ROLE_NAME = re.compile(r"\bwhat(?:'s| is) my ([\w\s']+?) name\??$", 
 # "what is the name of my friend" / "what is name of my friend".
 _WHAT_IS_NAME_OF_MY_ROLE = re.compile(r"\bwhat(?:'s| is) (?:the )?name of my ([\w\s-]+)$", re.IGNORECASE)
 
-# "who is Madan?" -- a specific, capitalized name. Requiring the NAME
+# "who is Arjun?" -- a specific, capitalized name. Requiring the NAME
 # (not "who"/"is") to be capitalized is what keeps this from colliding
 # with "who is my friend" (lowercase "my"), without a more fragile
 # negative-lookahead. Only the leading "who is" is case-insensitive --

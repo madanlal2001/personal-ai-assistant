@@ -143,7 +143,7 @@ class MemoryStore(ABC):
         `relationship` (case-insensitive equality; either or both may be
         given), newest first. Empty if no such relationship was ever
         explicitly stated -- a person merely being mentioned elsewhere
-        (e.g. "Rahil called me yesterday") never appears here, since
+        (e.g. "Priya called me yesterday") never appears here, since
         nothing infers a relationship from that -- see
         app/memory/classifier.py."""
         raise NotImplementedError

@@ -10,42 +10,42 @@ from app.memory.classifier import classify_memory, classify_memory_facts
 
 
 def test_explicit_name_statement_classified_as_user_identity():
-    result = classify_memory("My name is Madan.")
+    result = classify_memory("My name is Arjun.")
     assert result.memory_type == "USER_IDENTITY"
     assert result.structured_data == {
-        "subject": "user", "attribute": "name", "value": "Madan", "confidence": "high",
+        "subject": "user", "attribute": "name", "value": "Arjun", "confidence": "high",
     }
     assert result.category_label == "identity"
 
 
 def test_full_name_and_call_me_variants_also_classified_as_identity():
-    for fact in ["My full name is Madan Kumar.", "You can call me Madan.", "I am called Madan."]:
+    for fact in ["My full name is Arjun Kumar.", "You can call me Arjun.", "I am called Arjun."]:
         result = classify_memory(fact)
         assert result.memory_type == "USER_IDENTITY", fact
         assert result.structured_data["attribute"] == "name"
 
 
 def test_relationship_statement_subject_first():
-    # "Rahil is my friend." -> relationship(user, Rahil, friend)
-    result = classify_memory("Rahil is my friend.")
+    # "Priya is my friend." -> relationship(user, Priya, friend)
+    result = classify_memory("Priya is my friend.")
     assert result.memory_type == "RELATIONSHIP"
     assert result.structured_data == {
-        "subject": "Rahil", "relationship": "friend", "relationship_to": "user", "confidence": "high",
+        "subject": "Priya", "relationship": "friend", "relationship_to": "user", "confidence": "high",
     }
     assert result.category_label == "relationship"
 
 
 def test_relationship_statement_attribute_first():
-    result = classify_memory("My friend is Rahil.")
+    result = classify_memory("My friend is Priya.")
     assert result.memory_type == "RELATIONSHIP"
-    assert result.structured_data["subject"] == "Rahil"
+    assert result.structured_data["subject"] == "Priya"
     assert result.structured_data["relationship"] == "friend"
 
 
 def test_unrelated_mention_does_not_infer_relationship():
     # Phase C's critical distinction: no explicit "is my <relationship>"
     # statement means no RELATIONSHIP is created, ever.
-    result = classify_memory("Rahil called me yesterday.")
+    result = classify_memory("Priya called me yesterday.")
     assert result.memory_type != "RELATIONSHIP"
     assert result.structured_data is None
 
@@ -63,9 +63,9 @@ def test_conflicting_identity_facts_are_each_classified_independently():
     # get_latest_user_identity's job (newest wins, see
     # test_memory_store.py). Confirms each statement classifies cleanly
     # on its own regardless of what was said before.
-    first = classify_memory("My name is Madan.")
+    first = classify_memory("My name is Arjun.")
     second = classify_memory("My name is Rahul.")
-    assert first.structured_data["value"] == "Madan"
+    assert first.structured_data["value"] == "Arjun"
     assert second.structured_data["value"] == "Rahul"
     assert first.memory_type == second.memory_type == "USER_IDENTITY"
 
@@ -162,10 +162,10 @@ def test_compound_adversarial_input_splits_into_three_structured_facts():
 def test_single_clause_input_unaffected_by_clause_splitting():
     # A plain, non-compound fact still produces exactly one classified
     # fact, identical to calling classify_memory directly.
-    facts = classify_memory_facts("My name is Madan.")
+    facts = classify_memory_facts("My name is Arjun.")
     assert len(facts) == 1
     assert facts[0].classified.memory_type == "USER_IDENTITY"
-    assert facts[0].content == "My name is Madan"
+    assert facts[0].content == "My name is Arjun"
 
 
 def test_classifier_never_produces_inferred_or_system_generated_type():
@@ -175,8 +175,8 @@ def test_classifier_never_produces_inferred_or_system_generated_type():
     # inferred. This is what "an inferred fact cannot be presented as
     # explicit" actually reduces to here: there IS no inferred type.
     facts = [
-        "My name is Madan.", "Rahil is my friend.", "My favorite color is teal.",
-        "Rahil called me yesterday.", "The sky is blue.", "I had cereal for breakfast.",
+        "My name is Arjun.", "Priya is my friend.", "My favorite color is teal.",
+        "Priya called me yesterday.", "The sky is blue.", "I had cereal for breakfast.",
     ]
     for fact in facts:
         result = classify_memory(fact)

@@ -15,8 +15,8 @@ comparability is untouched.
 
 Deliberately conservative, per V1.2's core principle (identity/
 relationship facts are resolved deterministically, or not at all --
-never guessed): "Rahil is my friend." is RELATIONSHIP because it
-explicitly states one; "Rahil called me yesterday." is NOT, because no
+never guessed): "Priya is my friend." is RELATIONSHIP because it
+explicitly states one; "Priya called me yesterday." is NOT, because no
 relationship was stated -- inferring one from an unrelated mention is
 exactly the failure this project's identity-confusion fixes exist to
 prevent. When nothing matches confidently, the memory is stored as
@@ -111,15 +111,15 @@ _ASSISTANT_NAME_PATTERNS = (
     re.compile(r"^i(?:'ll| will) call you (.+)$", re.IGNORECASE),
 )
 
-# "Rahil is my friend." -- subject-first relationship statement. Subject
+# "Priya is my friend." -- subject-first relationship statement. Subject
 # must look like a proper noun (capitalized) so this doesn't collide
 # with ordinary "X is my Y" attribute statements below.
 _SUBJECT_IS_MY_RELATIONSHIP = re.compile(
     r"^([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)*) is my (\w+)$"
 )
 
-# "My friend is Rahil." / "My friend's name is Rahil." / "My friend
-# name is Rahil." -- attribute-first. Apostrophes are allowed in the
+# "My friend is Priya." / "My friend's name is Priya." / "My friend
+# name is Priya." -- attribute-first. Apostrophes are allowed in the
 # captured phrase (needed for "friend's") -- see extract_relationship_word
 # for how "friend's name"/"friend name" both resolve to "friend". If the
 # extracted word isn't a relationship word, this is a generic
@@ -227,7 +227,7 @@ def classify_memory(fact: str) -> ClassifiedMemory:
         # principle).
         return ClassifiedMemory("GENERAL_PERSONAL_FACT", None, "other")
 
-    # Doesn't center on the user grammatically (e.g. "Rahil called me
+    # Doesn't center on the user grammatically (e.g. "Priya called me
     # yesterday.") -- no relationship stated, so none is inferred; left
     # fully unclassified, identical to pre-V1.2 behavior.
     return ClassifiedMemory("UNKNOWN", None, "other")

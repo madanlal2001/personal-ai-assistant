@@ -37,6 +37,9 @@ class Settings:
     rag_score_threshold: float
     rag_max_document_size_bytes: int
     notes_dir: str = ""  # empty = personal notes feature off
+    # Where the Ollama server really runs, shown by /status and /privacy. Set it
+    # when OLLAMA_HOST is a tunnel (127.0.0.1) to another machine.
+    ollama_location: str = ""
 
 
 def load_settings() -> Settings:
@@ -59,4 +62,5 @@ def load_settings() -> Settings:
         rag_score_threshold=float(os.getenv("RAG_SCORE_THRESHOLD", "0.3")),
         rag_max_document_size_bytes=int(os.getenv("RAG_MAX_DOCUMENT_SIZE_BYTES", str(10 * 1024 * 1024))),
         notes_dir=os.getenv("NOTES_DIR", "").strip(),
+        ollama_location=os.getenv("OLLAMA_LOCATION", "").strip(),
     )

@@ -37,8 +37,15 @@ def is_local_host(host: str) -> bool:
     return host.startswith(_LOCAL_HOST_PREFIXES)
 
 
+def inference_location(settings: Settings, remote_text: str = "remote") -> str:
+    """OLLAMA_LOCATION wins: a tunnel looks local (127.0.0.1) but isn't."""
+    if settings.ollama_location:
+        return settings.ollama_location
+    return "local" if is_local_host(settings.ollama_host) else remote_text
+
+
 def format_status(settings: Settings) -> str:
-    locality = "local" if is_local_host(settings.ollama_host) else "remote"
+    locality = inference_location(settings)
     return "\n".join(
         [
             f"Model: {settings.ollama_model}",
@@ -58,7 +65,7 @@ def format_time() -> str:
 
 
 def format_privacy(settings: Settings) -> str:
-    locality = "local" if is_local_host(settings.ollama_host) else "a remote server you configured"
+    locality = inference_location(settings, "a remote server you configured")
     return (
         "This is a local application. What's actually stored, and where:\n"
         f"- Conversation history and explicit long-term memories: local SQLite ({settings.sqlite_db_path}).\n"

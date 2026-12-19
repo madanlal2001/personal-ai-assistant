@@ -96,13 +96,13 @@ you> /memory list
 
 **Deterministic identity/relationship resolution** (V1.2, verified live against the real model):
 ```
-you> /memory add My name is Madan.
-you> /memory add Rahil is my friend.
+you> /memory add My name is Arjun.
+you> /memory add Priya is my friend.
 you> What is my friend's name?
-assistant> Your friend is Rahil.
+assistant> Your friend is Priya.
 # -> resolved from structured memory, zero LLM calls -- previously this
 #    exact question could surface the user's OWN identity memory instead
-#    ("My name is Madan") via plain keyword overlap on "name"
+#    ("My name is Arjun") via plain keyword overlap on "name"
 you> Who is XYZ123?
 assistant> I don't have information about XYZ123. ...
 # -> genuinely unknown entities still fall through honestly, unaffected
@@ -255,6 +255,19 @@ retrieve from:
 you> /ingest .
 ```
 
+### Chat window
+
+```
+.venv/bin/python -m app.web      # then open http://127.0.0.1:8765
+```
+
+Same assistant, same commands, in a browser window instead of the
+terminal (`app/web.py`, standard library only). It listens on 127.0.0.1
+only, refuses requests that come from other websites, and stops a few
+minutes after the window is closed. Only one copy of the assistant runs
+at a time (terminal or window), because two writers could corrupt the
+FAISS index.
+
 ## Test
 
 ```
@@ -275,6 +288,15 @@ instruct model was chosen specifically to keep latency reasonable under
 those constraints — a larger model would run but respond noticeably
 slower. If you have a GPU, larger local models (7B+) will perform better
 and can be swapped in via `OLLAMA_MODEL` with no code changes.
+
+**Running the model on a GPU machine.** Everything except the model can
+stay on the laptop: run `ollama serve` on the GPU machine bound to
+`127.0.0.1`, open an SSH tunnel (`ssh -N -L 11500:127.0.0.1:11500 gpu-box`)
+and set `OLLAMA_HOST=http://127.0.0.1:11500` plus `OLLAMA_LOCATION` (so
+`/status` reports where inference really happens). Notes, documents, the
+index and chat history never leave the laptop; only the prompt does,
+encrypted. With `qwen2.5:7b-instruct`, generation went from ~6.8 tokens/s
+on the 8-core CPU to ~100 tokens/s on an RTX 2080 Ti (11 GB).
 
 ## Tools (Phase 3)
 

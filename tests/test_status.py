@@ -203,3 +203,12 @@ def test_real_transcript_privacy_query_with_typo():
     result = match_deterministic_query("are saving my data or not ?", settings)
     assert result is not None
     assert settings.sqlite_db_path in result
+
+
+def test_location_label_overrides_tunnel_address():
+    from app.status import format_privacy, format_status
+    from tests.test_cli import make_settings
+    settings = make_settings(ollama_host="http://127.0.0.1:11500", ollama_location="lab GPU (SSH tunnel)")
+    assert "Inference location: lab GPU (SSH tunnel)" in format_status(settings)
+    assert "lab GPU (SSH tunnel)" in format_privacy(settings)
+    assert "Inference location: local" in format_status(make_settings())

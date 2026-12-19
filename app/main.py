@@ -482,11 +482,99 @@ def run_ingest(path: str) -> None:
     _handle_ingest_command(path, ingestion_service, settings)
 
 
-def run_chat_loop() -> None:
-    agent, provider, memory_store, ingestion_service = build_agent()
-    settings = load_settings()
+class ChatSession:
+    """Everything one chat needs, and how to answer one line of input.
+    Shared by the terminal chat and the window (app/web.py), so both
+    behave the same. Output is printed; the window captures it."""
 
-    if not provider.is_available():
+    def __init__(self) -> None:
+        self.agent, self.provider, self.memory_store, self.ingestion_service = build_agent()
+        self.settings = load_settings()
+        self.notes_folder = self.notes_agent = self.notes_retriever = None
+        if self.settings.notes_dir:
+            self.notes_folder = NotesFolder(self.settings.notes_dir)
+            self.notes_agent, self.notes_retriever = build_notes_agent(
+                self.settings, self.provider, self.memory_store, self.notes_folder)
+        self.session_id = _resume_or_create_session(self.memory_store)
+
+    def startup_messages(self) -> None:
+        if self.notes_folder is not None and not self.notes_folder.exists:
+            print(f"Warning: NOTES_DIR not found: {self.settings.notes_dir}", file=sys.stderr)
+        _print_pending_files(self.ingestion_service)
+
+    def handle(self, user_input: str) -> None:
+        """Answer one line (not /exit, which each front end handles)."""
+        settings, memory_store = self.settings, self.memory_store
+        if user_input == "/help":
+            print(HELP_TEXT)
+        elif user_input == "/new":
+            self.session_id = memory_store.create_session().id
+            _remember_session(self.session_id)
+            print(f"Started new session {self.session_id[:8]}...")
+        elif user_input == "/history":
+            _print_history(memory_store, self.session_id, settings.max_conversation_messages)
+        elif user_input == "/memory":
+            print("usage: /memory add <text> | /memory list | /memory delete <id>")
+        elif user_input.startswith("/memory "):
+            _handle_memory_command(memory_store, user_input[len("/memory "):])
+        elif user_input == "/ingest":
+            print("usage: /ingest <path> (relative to data/documents/, or '.' for the whole directory)")
+        elif user_input.startswith("/ingest "):
+            _handle_ingest_command(user_input[len("/ingest "):], self.ingestion_service, settings)
+        elif user_input == "/status":
+            print(format_status(settings))
+        elif user_input == "/time":
+            print(format_time())
+        elif user_input == "/privacy":
+            print(format_privacy(settings))
+        elif _handle_natural_language_status_query(memory_store, self.session_id, user_input, settings):
+            pass
+        elif _handle_notes_input(user_input, self.notes_folder, self.notes_agent,
+                                 self.notes_retriever, self.session_id):
+            pass
+        elif user_input.startswith("/"):
+            # Never send a mistyped command to the model: it plays along
+            # and gives a made-up answer instead of an error.
+            print(f"Unknown command: {user_input.split()[0]}. Type /help to see the commands.")
+        else:
+            _print_agent_result(self.agent.run(user_input, session_id=self.session_id))
+
+
+_instance_lock = None
+
+
+def claim_single_instance() -> bool:
+    """Only one copy of the assistant may run at a time: two copies
+    writing the same search index can corrupt it. The lock is released
+    automatically when the process ends, even if it crashes."""
+    global _instance_lock
+    try:
+        import fcntl
+    except ImportError:  # not available on Windows; skip the check there
+        return True
+    path = Path("data/.assistant.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(path, "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        return False
+    _instance_lock = handle
+    return True
+
+
+ALREADY_RUNNING = ("The assistant is already open in another terminal or window. "
+                   "Use that one, or close it first (type /exit, or close the window).")
+
+
+def run_chat_loop() -> None:
+    if not claim_single_instance():
+        print(ALREADY_RUNNING, file=sys.stderr)
+        sys.exit(1)
+    chat = ChatSession()
+
+    if not chat.provider.is_available():
         print(
             "Could not reach the Ollama server. Make sure it is running "
             "(`ollama serve`) and reachable at the configured OLLAMA_HOST.",
@@ -494,18 +582,9 @@ def run_chat_loop() -> None:
         )
         sys.exit(1)
 
-    notes_folder = notes_agent = notes_retriever = None
-    if settings.notes_dir:
-        notes_folder = NotesFolder(settings.notes_dir)
-        notes_agent, notes_retriever = build_notes_agent(settings, provider, memory_store, notes_folder)
-        if not notes_folder.exists:
-            print(f"Warning: NOTES_DIR not found: {settings.notes_dir}", file=sys.stderr)
-
-    session_id = _resume_or_create_session(memory_store)
-
     print("Personal AI Assistant (Phase 5B: local RAG).")
-    print(f"Session {session_id[:8]}... resumed. Type /help for commands, /exit to quit.")
-    _print_pending_files(ingestion_service)
+    print(f"Session {chat.session_id[:8]}... resumed. Type /help for commands, /exit to quit.")
+    chat.startup_messages()
 
     while True:
         try:
@@ -513,65 +592,20 @@ def run_chat_loop() -> None:
         except (EOFError, KeyboardInterrupt):
             print()
             break
-
         if not user_input:
             continue
         if user_input == "/exit":
             break
-        if user_input == "/help":
-            print(HELP_TEXT)
-            continue
-        if user_input == "/new":
-            session_id = memory_store.create_session().id
-            _remember_session(session_id)
-            print(f"Started new session {session_id[:8]}...")
-            continue
-        if user_input == "/history":
-            _print_history(memory_store, session_id, settings.max_conversation_messages)
-            continue
-        if user_input == "/memory":
-            print("usage: /memory add <text> | /memory list | /memory delete <id>")
-            continue
-        if user_input.startswith("/memory "):
-            _handle_memory_command(memory_store, user_input[len("/memory "):])
-            continue
-        if user_input == "/ingest":
-            print("usage: /ingest <path> (relative to data/documents/, or '.' for the whole directory)")
-            continue
-        if user_input.startswith("/ingest "):
-            _handle_ingest_command(user_input[len("/ingest "):], ingestion_service, settings)
-            continue
-        if user_input == "/status":
-            print(format_status(settings))
-            continue
-        if user_input == "/time":
-            print(format_time())
-            continue
-        if user_input == "/privacy":
-            print(format_privacy(settings))
-            continue
-
-        if _handle_natural_language_status_query(memory_store, session_id, user_input, settings):
-            continue
-
-        if _handle_notes_input(user_input, notes_folder, notes_agent, notes_retriever, session_id):
-            continue
-
-        if user_input.startswith("/"):
-            # Never send a mistyped command to the model: it plays along
-            # and gives a made-up answer instead of an error.
-            print(f"Unknown command: {user_input.split()[0]}. Type /help to see the commands.")
-            continue
-
-        state = agent.run(user_input, session_id=session_id)
-
-        _print_agent_result(state)
+        chat.handle(user_input)
 
 
 if __name__ == "__main__":
     configure_logging()
 
     if len(sys.argv) >= 3 and sys.argv[1] == "--ingest":
+        if not claim_single_instance():
+            print(ALREADY_RUNNING, file=sys.stderr)
+            sys.exit(1)
         run_ingest(sys.argv[2])
     else:
         run_chat_loop()

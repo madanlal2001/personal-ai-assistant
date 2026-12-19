@@ -28,3 +28,4 @@ data/.last_session_id
 evaluation_results/_eval_run_data_*/
 
 .DS_Store
+data/.assistant.lock

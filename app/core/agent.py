@@ -121,6 +121,7 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from app.context.base import ContextManager
@@ -187,16 +188,24 @@ _UNVERIFIED_TOOL_CLAIM_PATTERNS = (
     re.compile(r"\bmy search (?:results?|found|shows?)\b", re.IGNORECASE),
     re.compile(r"\bafter searching\b", re.IGNORECASE),
     re.compile(r"\bbased on (?:my|the) (?:web )?search\b", re.IGNORECASE),
+    # Claims of acting on the computer (the laptop tool). Seen with
+    # qwen2.5:7b: "turn the sound down a little" -> "Sure, I've adjusted
+    # the volume" with no tool call at all.
+    re.compile(r"\bi(?:'ve| have)\s+(?:now\s+|just\s+)?(?:opened|launched|started|adjusted|set|turned|changed|"
+               r"locked|muted|unmuted|ran|run|executed|lowered|raised|increased|decreased)\b", re.IGNORECASE),
+    re.compile(r"\b(?:volume|sound|screen|app|folder|file|website|script)\s+(?:has|have)\s+been\s+"
+               r"(?:opened|launched|adjusted|set|turned|changed|locked|muted|run|executed|lowered|raised)\b", re.IGNORECASE),
 )
 
 _CORRECTIVE_NOTICE = (
     "Correction: no tool was executed during this turn. Your previous "
-    "response claimed you searched, looked something up, or used search "
-    "results, but no tool call actually occurred. Provide a corrected "
-    "final answer that does not claim any tool, search, or external "
-    "lookup was performed. Answer directly from what you already know, "
-    "or say plainly that you don't have enough information -- do not "
-    "reference a search or tool that did not happen."
+    "response claimed you searched, looked something up, used search "
+    "results, or did something on the computer, but no tool call actually "
+    "occurred. If the user asked for an action and a tool can do it, call "
+    "the tool now. Otherwise provide a corrected final answer that does not "
+    "claim any tool, search, action or external lookup was performed: "
+    "answer directly from what you already know, or say plainly that you "
+    "can't do it or don't have enough information."
 )
 
 
@@ -227,6 +236,7 @@ class Agent:
         max_tool_description_chars: int = DEFAULT_MAX_TOOL_DESCRIPTION_CHARS,
         max_tool_result_chars: int = DEFAULT_MAX_TOOL_RESULT_CHARS,
         max_rag_chunks: int = DEFAULT_MAX_RAG_CHUNKS,
+        background_provider: Callable[[str], str] | None = None,
     ) -> None:
         self._router = router
         self._tool_registry = tool_registry
@@ -239,6 +249,9 @@ class Agent:
         self._max_memory_results = max_memory_results
         self._max_tool_result_chars = max_tool_result_chars
         self._max_rag_chunks = max_rag_chunks
+        # Optional: returns framed background text for a request (the diary
+        # of earlier conversations). Failures are logged, never fatal.
+        self._background_provider = background_provider
         self._context_manager = context_manager or LocalContextManager(
             max_conversation_messages=max_conversation_messages,
             max_memory_results=max_memory_results,
@@ -424,6 +437,10 @@ class Agent:
             )
             retrieval_latency_seconds = round(time.monotonic() - retrieval_start, 4)
 
+        background = ""
+        if self._background_provider is not None:
+            background = self._safe_call("background", self._background_provider, user_request) or ""
+
         context = self._context_manager.build_context(
             system_prompt=self._system_prompt,
             user_request=user_request,
@@ -432,6 +449,7 @@ class Agent:
             available_tools=self._tool_registry.list_tools(),
             task_category=task_category,
             retrieved_chunks=retrieved_chunks,
+            background=background,
         )
         return context, retrieval_latency_seconds
 

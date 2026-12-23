@@ -113,7 +113,15 @@ _WEB_KEYWORDS = (
     "right now", "up to date", "look up", "google",
 )
 
-_KNOWN_TOOL_NAMES = {"python_analysis", "file_tool", "web_search"}
+# The laptop tool (app/laptop.py) is offered only when the request is
+# about the computer, so it doesn't distract the model otherwise.
+_LAPTOP_KEYWORDS = (
+    "open", "launch", "app", "application", "folder", "directory", "website", "browser",
+    "battery", "disk", "storage", "ram", "cpu", "gpu", "volume", "mute", "unmute",
+    "lock", "script", "scripts", "laptop", "computer", "pc", "find my", "where is my", "youtube",
+)
+
+_KNOWN_TOOL_NAMES = {"python_analysis", "file_tool", "web_search", "laptop"}
 
 
 def _contains_any_keyword(text: str, keywords: tuple[str, ...]) -> bool:
@@ -210,8 +218,11 @@ class LocalContextManager(ContextManager):
         available_tools: list[Tool],
         task_category: str | None = None,
         retrieved_chunks: list[RetrievedChunk] | None = None,
+        background: str = "",
     ) -> AssembledContext:
         messages: list[Message] = [Message(role=Role.SYSTEM, content=system_prompt)]
+        if background:
+            messages.append(Message(role=Role.SYSTEM, content=background))
 
         selected_history = self._select_history(
             user_request, conversation_history, self._max_conversation_messages
@@ -346,6 +357,7 @@ class LocalContextManager(ContextManager):
         has_math_signal = bool(_ARITHMETIC_PATTERN.search(text) or _contains_any_keyword(text, _MATH_KEYWORDS))
         has_file_signal = bool(_FILE_EXTENSION_PATTERN.search(text) or _contains_any_keyword(text, _FILE_KEYWORDS))
         has_web_signal = _contains_any_keyword(text, _WEB_KEYWORDS)
+        has_laptop_signal = _contains_any_keyword(text, _LAPTOP_KEYWORDS)
 
         if has_math_signal:
             matched.add("python_analysis")
@@ -353,6 +365,8 @@ class LocalContextManager(ContextManager):
             matched.add("file_tool")
         if has_web_signal:
             matched.add("web_search")
+        if has_laptop_signal:
+            matched.add("laptop")
 
         if task_category == "data_analysis":
             if has_file_signal and "file_tool" not in succeeded_tool_names:

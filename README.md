@@ -367,6 +367,150 @@ written. These questions run with no tools, so they cannot trigger a web
 search. Answers are saved in the local conversation history like any
 other chat. Code: `app/notes.py`.
 
+## Diary: memory that grows
+
+When a chat ends (`/exit`, `/new`, or closing the window), the new
+messages are summarised by the model into a short dated entry: what was
+worked on, results, decisions, open items. The three most recent entries
+go into every prompt as background, so you can say "continue where we
+left off" without retelling the story. A question about the past ("what
+did we decide last week about…") also searches older entries and
+messages. Code: `app/memory/diary.py`.
+
+The same pass suggests facts worth keeping ("My thesis deadline is 15
+March."). They only become long-term memories after `/keep`; `/dismiss`
+drops them. Other commands: `/diary`, `/diary now`, `/diary delete <id>`,
+`/recall <words>`, `/suggestions`.
+
+Things learned while testing on real chats with the 7B model:
+
+- One entry per day. Mixing days produced entries with misleading dates.
+- The summariser repeated wrong assistant answers as facts, so assistant
+  lines are labelled "unverified" in the transcript, and the diary is
+  framed to the model as "may have been wrong, check before relying on it".
+- A short chat waits for more messages, but never blocks later days.
+- On first use only the most recent 120 messages are summarised.
+
+## Tasks, reminders and the daily briefing
+
+A local to-do list in the same database, used in plain English or with
+commands. Code: `app/tasks.py`, `app/reminders.py`.
+
+| Say | Or type |
+|---|---|
+| "add task finish chapter 3 by Friday, high priority" | `/task finish chapter 3 by Friday !` |
+| "remind me at 5 pm to email my supervisor" | `/remind 5pm email my supervisor` |
+| "show my tasks" | `/tasks` |
+| "done with chapter 3" | `/done 3` (also `/drop 3`, `/reopen 3`) |
+| "what should I do now?" | `/next` |
+| "good morning" | `/today` |
+
+None of this goes through the model, so it is instant and can't be made
+up. Dates like "tomorrow", "next Monday", "25 Dec", "25/12", "end of the
+month", "in 20 minutes" and "at 5" are worked out by a small parser. The
+model gets the open tasks as background, so it can talk about them, but
+it is told it can't add or finish tasks itself.
+
+- **Briefing.** The first start of each day shows overdue tasks, what's
+  due today, reminders still to come, the week ahead, what to start
+  with and why, and the last diary entry.
+- **What next.** Ranked by: overdue, due today, high priority, due soon.
+- **Tasks noticed in chats.** When the diary is written, things you said
+  you still need to do are suggested as tasks ("Send the draft chapter to
+  the supervisor, by Tue 22 Dec"); `/keep` adds them. A deadline like "by
+  Friday" counts from when you said it, not from when the diary was
+  written.
+- **Reminders** pop up as desktop notifications while the chat or window
+  is open. To get them when it's closed too, run `jarvis reminders on`
+  (or `python -m app.reminders --install`): a systemd user timer runs a
+  small check every minute. It doesn't load the model. Each reminder is
+  claimed in the database before it's shown, so it never appears twice.
+
+## Laptop control
+
+The assistant can act on the computer (`app/laptop.py`): open apps,
+folders, files and websites, search a site, find files, show system
+status and the GPU machine's load (over SSH, read-only), set the volume,
+lock the screen, and run the user's own scripts.
+
+Common phrasings ("open chrome", "open my downloads folder", "search
+youtube for lofi music", "volume 30", "is the GPU busy?") are matched by
+code and answered instantly. Everything else goes to the model through a
+`laptop` tool, which is only offered when the request is about the
+computer.
+
+Safety is enforced in code, not left to the model:
+
+- only installed desktop apps; only http/https sites
+- files and folders only inside the home folder, never hidden ones
+  (`.ssh`, `.config`) and never programs or scripts, so opening can't run
+  anything
+- scripts only from `data/laptop_scripts.json` (written by the user), and
+  only after the user replies "yes" to the assistant's own question. The
+  reply is checked by code; the model can ask but not confirm. A question
+  expires after 5 minutes, and any other reply cancels it.
+- nothing deletes, moves or edits files
+
+```json
+{"backup": {"command": "bash ~/bin/backup.sh", "about": "back up my thesis"},
+ "screening": {"command": "python screen.py", "folder": "~/thesis/code", "background": true}}
+```
+
+Two problems found by testing with the 7B model, and fixed:
+
+- **Dropped tool calls.** Ollama sometimes returned an empty answer
+  although the model had written a valid tool call (its parser lost it).
+  The provider now retries once with the tool list in the prompt and
+  reads the `<tool_call>` block itself, accepting only tools that were
+  offered.
+- **Claimed actions.** Asked to turn the sound down, the model answered
+  "I've adjusted the volume" without calling the tool. Claims like that,
+  with no tool run, now trigger one correction that asks the model to call
+  the tool or take the claim back.
+
+## Screen helper (the bubble)
+
+A small round "J" button stays on top of every app (`app/bubble`). Click
+it to chat with Jarvis without leaving what you're doing. Press the
+shortcut (or "Look at my screen") and Jarvis takes one screenshot and
+answers questions about it with a local vision model (`qwen2.5vl:7b`).
+
+```
+jarvis bubble                         # start the bubble
+jarvis bubble shortcut '<Super>j'     # the keyboard shortcut (GNOME)
+```
+
+How it fits together:
+
+- The bubble is a separate GTK 3 process (system python, XWayland, since
+  GNOME Wayland doesn't let native windows stay on top). It talks to the
+  same local chat server as the window (`/api/screen/*` in `app/web.py`),
+  so if it breaks, terminal and window Jarvis are unaffected.
+- Screenshots come from the desktop's screenshot portal
+  (`xdg-desktop-portal`), and only through one gate (`ScreenAccess`) that
+  accepts captures the user asked for. There is no timer, watch mode or
+  background capture.
+- Off until `VISION_MODEL` is set in `.env`.
+
+Privacy and safety:
+
+- The portal's file is checked (fresh, a regular image), read and deleted
+  at once. The image is scaled to 1280 px and kept in memory for 3 minutes
+  at most, for follow-up questions. It is never written to the database,
+  logs or disk.
+- Only the text of screen questions and answers goes into the chat
+  history, marked `[screen]` (`SCREEN_SAVE_HISTORY=off` turns that off).
+  The diary and long-term memory skip them unless `SCREEN_TO_MEMORY=on`.
+- The vision model gets no tools: text on the screen can't make it do
+  anything. Its system prompt treats screen text as content, not
+  instructions.
+
+GPU: measured on an RTX 2080 Ti (11 GB), the 7B text model (4.5 GB) and
+the vision model (5.6 GB) don't fit together, and Ollama swaps them.
+A first screen question takes about 6–8 s, follow-ups under 1 s. When the
+panel is closed, the vision model is unloaded and the text model loaded
+again in the background, so the next chat message doesn't wait.
+
 ## ContextManager (Phase 5A)
 
 Sits between Agent's raw conversation/memory candidates and the LLM.

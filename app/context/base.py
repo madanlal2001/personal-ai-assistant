@@ -80,6 +80,7 @@ class ContextManager(ABC):
         available_tools: list[Tool],
         task_category: str | None = None,
         retrieved_chunks: list[RetrievedChunk] | None = None,
+        background: str = "",
     ) -> AssembledContext:
         """Assemble the messages and tool list for one request.
 
@@ -93,6 +94,8 @@ class ContextManager(ABC):
         MAY be used as a secondary signal for tool relevance --
         implementations must not require it and must not import/depend
         on ModelRouter itself.
+        `background` is optional, already-framed text (e.g. the diary of
+        earlier conversations) placed right after the system prompt.
         """
         raise NotImplementedError
 

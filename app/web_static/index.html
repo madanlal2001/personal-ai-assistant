@@ -75,6 +75,9 @@
 <footer>
   <div class="wrap">
     <div class="chips" aria-label="Commands">
+      <button type="button" data-cmd="/today">Today</button>
+      <button type="button" data-cmd="/tasks">Tasks</button>
+      <button type="button" data-cmd="/next">What next?</button>
       <button type="button" data-cmd="/notes">Notes</button>
       <button type="button" data-cmd="/review">Review my week</button>
       <button type="button" data-cmd="/ingest .">Index documents</button>
@@ -185,7 +188,13 @@ input.addEventListener("keydown", e => {
 document.querySelectorAll(".chips button").forEach(b => b.addEventListener("click", () => ask(b.dataset.cmd)));
 
 // Tell the server the window is still open, so it can stop after it's closed.
-setInterval(() => fetch("/api/ping").catch(() => {}), 15000);
+// The reply also carries any reminders that have come due.
+setInterval(async () => {
+  try {
+    const data = await (await fetch("/api/ping")).json();
+    if (data.reminders) add("info", data.reminders);
+  } catch (e) {}
+}, 15000);
 loadHistory();
 </script>
 </body>

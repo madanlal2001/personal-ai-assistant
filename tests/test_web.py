@@ -17,8 +17,15 @@ class FakeChat:
         self.memory_store = SimpleNamespace(get_recent_messages=lambda sid, n: [
             SimpleNamespace(role="user", content="hi"), SimpleNamespace(role="assistant", content="hello")])
 
-    def startup_messages(self):
+        self.due = []
+
+    def startup_messages(self, diary_in_background=False):
         print("Not indexed yet, or changed: a.pdf.")
+
+    def show_due_reminders(self):
+        for text in self.due:
+            print(text)
+        self.due = []
 
     def handle(self, text):
         self.seen.append(text)
@@ -123,3 +130,10 @@ def test_single_instance_lock(tmp_path, monkeypatch):
                            env={"PYTHONPATH": str(__import__("pathlib").Path(main.__file__).parents[1])})
     assert other.stdout.strip() == "False"
     main._instance_lock.close()
+
+
+def test_ping_delivers_due_reminders_once(server):
+    server.chat.due = ["⏰ Reminder: email my supervisor"]
+    status, data = request(server, "GET", "/api/ping")
+    assert status == 200 and json.loads(data)["reminders"] == "⏰ Reminder: email my supervisor"
+    assert json.loads(request(server, "GET", "/api/ping")[1])["reminders"] == ""

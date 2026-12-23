@@ -57,6 +57,9 @@ class Message:
     name: str | None = None  # tool name, populated when role == Role.TOOL
     tool_calls: list[ToolCall] | None = None  # populated on assistant messages that requested tools
     tool_call_id: str | None = None  # populated on Role.TOOL messages, for bookkeeping only
+    # Base64-encoded images for vision models (the screen helper). Sent to
+    # the model only: memory stores keep `content` and never these.
+    images: list[str] | None = None
 
 
 @dataclass

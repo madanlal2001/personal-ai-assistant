@@ -29,3 +29,5 @@ evaluation_results/_eval_run_data_*/
 
 .DS_Store
 data/.assistant.lock
+data/laptop_scripts.json
+data/script_logs/

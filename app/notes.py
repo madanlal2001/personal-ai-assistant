@@ -83,7 +83,10 @@ _REVIEW_PATTERN = re.compile(
 )
 # The user explicitly wants something else: the web, or a specific file.
 _NOT_NOTES_PATTERN = re.compile(
-    r"\b(?:search|google|look up|news|latest)\b|\.(?:csv|json|pdf|txt|md)\b|^\s*remember\b", re.IGNORECASE
+    r"\b(?:search|google|look up|news|latest)\b|\.(?:csv|json|pdf|txt|md)\b|^\s*remember\b|"
+    # Requests to act on the computer ("back up my thesis with my script")
+    # go to the main agent, which has the laptop tool.
+    r"\b(?:script|scripts|launch|folder|directory|volume|battery|disk space)\b", re.IGNORECASE
 )
 
 

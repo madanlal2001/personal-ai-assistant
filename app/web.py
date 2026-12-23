@@ -10,7 +10,12 @@ accepts requests addressed to that local address: a web page from
 elsewhere can't use it to read your notes or run commands.
 
 The server stops by itself a few minutes after the last window is
-closed (the page checks in every 15 seconds while it is open).
+closed (the page checks in every 15 seconds while it is open, and gets
+any reminders that have come due in the reply).
+
+The screen bubble (app/bubble) is another client of this server: it uses
+the same routes plus /api/screen/*. The screen helper is optional: it is
+set up on first use, and if it fails only that request gets an error.
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ DEFAULT_PORT = 8765
 IDLE_SHUTDOWN_SECONDS = 180
 HISTORY_LIMIT = 40
 MAX_INPUT_CHARS = 20_000
+SCREEN_EXTRA_BYTES = 64 * 1024  # question and follow-ups next to the image
 PAGE = Path(__file__).parent / "web_static" / "index.html"
 
 
@@ -50,7 +56,17 @@ class ChatServer(HTTPServer):
         self.port = self.server_address[1]
         self.last_seen = time.monotonic()
         self.busy = 0
-        self.startup_text = clean_output(self.capture(chat.startup_messages))
+        self.startup_text = clean_output(self.capture(chat.startup_messages, True))
+        self._screen = None
+
+    def screen(self):
+        """The ScreenAssistant, made on first use so the chat never depends on it."""
+        if self._screen is None:
+            from app.screen.ask import ScreenAssistant
+            chat = self.chat
+            self._screen = ScreenAssistant(chat.provider, chat.settings, chat.memory_store,
+                                           session_id=lambda: chat.session_id)
+        return self._screen
 
     def capture(self, fn, *args) -> str:
         out = io.StringIO()
@@ -100,7 +116,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/":
             return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         if self.path == "/api/ping":
-            return self._json(200, {"ok": True})
+            reminders = clean_output(self.server.capture(self.server.chat.show_due_reminders))
+            return self._json(200, {"ok": True, "reminders": reminders})
         if self.path == "/api/history":
             chat = self.server.chat
             messages = chat.memory_store.get_recent_messages(chat.session_id, HISTORY_LIMIT)
@@ -109,6 +126,11 @@ class Handler(BaseHTTPRequestHandler):
                 "startup": self.server.startup_text,
                 "model": chat.settings.ollama_model,
             })
+        if self.path == "/api/screen/status":
+            try:
+                return self._json(200, self.server.screen().status())
+            except Exception as exc:
+                return self._json(200, {"enabled": False, "error": f"Screen helper unavailable: {exc}"})
         self._send(404, b"Not found", "text/plain")
 
     def do_POST(self):
@@ -116,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
         # permission first, which this server never grants.
         if not self._trusted() or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
             return self._send(403, b"Forbidden", "text/plain")
+        if self.path in ("/api/screen/ask", "/api/screen/release"):
+            return self._screen_post()
         if self.path != "/api/send":
             return self._send(404, b"Not found", "text/plain")
         try:
@@ -142,6 +166,45 @@ class Handler(BaseHTTPRequestHandler):
             self.server.last_seen = time.monotonic()
         self._json(200, {"output": clean_output(output) or "(no reply)"})
 
+    def _screen_post(self):
+        """/api/screen/ask {question, image (base64), history} and
+        /api/screen/release. The image is only held for this request."""
+        from app.screen.ask import ScreenUnavailable
+
+        self.server.last_seen = time.monotonic()
+        try:
+            screen = self.server.screen()
+            limit = screen.status()["max_image_bytes"] * 4 // 3 + SCREEN_EXTRA_BYTES
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > limit:
+                return self._json(413, {"error": "The screenshot is too big."})
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("not an object")
+        except (ValueError, KeyError):
+            return self._json(400, {"error": "Bad request."})
+        except Exception as exc:
+            return self._json(503, {"error": f"Screen helper unavailable: {exc}"})
+
+        if self.path == "/api/screen/release":
+            try:
+                return self._json(200, {"released": screen.release()})
+            except Exception as exc:
+                return self._json(200, {"released": False, "error": str(exc)})
+
+        self.server.busy += 1
+        try:
+            answer = screen.ask(body.get("question", ""), body.get("image", ""), body.get("history"))
+            return self._json(200, {"answer": answer.text, "note": answer.note})
+        except ScreenUnavailable as exc:
+            return self._json(200, {"error": str(exc)})
+        except Exception as exc:  # never let the screen helper take the server down
+            return self._json(200, {"error": f"Something went wrong: {exc}"})
+        finally:
+            del body
+            self.server.busy -= 1
+            self.server.last_seen = time.monotonic()
+
 
 def _stop_when_idle(server: ChatServer) -> None:
     while True:
@@ -167,6 +230,7 @@ def main() -> None:
     threading.Thread(target=_stop_when_idle, args=(server,), daemon=True).start()
     print(f"Chat window ready at http://127.0.0.1:{server.port}", flush=True)
     server.serve_forever()
+    chat.finish()  # the window was closed: write the diary
 
 
 if __name__ == "__main__":

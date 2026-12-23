@@ -1,12 +1,15 @@
 # Personal AI Assistant
 
 A zero-cost, local-first agentic AI assistant. It runs a local LLM via
-Ollama with real tool use (calculation, file analysis, web search),
-persistent conversation history and explicit long-term memory, and a
-fully local retrieval-augmented generation (RAG) pipeline over your own
-documents — backed by a reproducible evaluation framework, not just
-anecdotal demos. No OpenAI/Anthropic/Gemini, no cloud embeddings, no
-paid APIs anywhere in the pipeline.
+Ollama with real tool use (calculation, file analysis, web search,
+laptop actions), persistent conversation history, explicit long-term
+memory and a diary that grows with every chat, tasks and reminders, and
+a fully local retrieval-augmented generation (RAG) pipeline over your own
+documents. It can be used from the terminal, a local chat window, or a
+small always-on-top bubble that answers questions about the screen with
+a local vision model. All of it is backed by a reproducible evaluation
+framework, not just anecdotal demos. No OpenAI/Anthropic/Gemini, no cloud
+embeddings, no paid APIs anywhere in the pipeline.
 
 ## Key Results
 
@@ -23,7 +26,7 @@ stable rate).
 
 | Metric | Result (V1.2) |
 |---|---|
-| Automated tests | 373 passing |
+| Automated tests (current) | 663 passing |
 | Evaluation benchmark | 29 tasks across 12 categories |
 | Tool-selection accuracy | 93.1% |
 | Memory retrieval correctness (system-level) | 100% |
@@ -33,7 +36,7 @@ stable rate).
 | Crash/timeout rate | 0.0% |
 | Avg end-to-end latency | 12.8s |
 
-## V1 Status
+## Status
 
 Currently implemented:
 
@@ -58,6 +61,24 @@ Currently implemented:
 - **Reproducible evaluation** — a 29-task benchmark against the real
   production `Agent`, with a system-level vs. model-level correctness
   split and an explicit failure taxonomy.
+- **Personal notes (read-only)** — answers from a folder of notes through
+  a separate agent with no tools, so notes can't reach web search.
+- **Diary** — every chat is summarised into a dated entry that the model
+  gets as background; facts and tasks it notices become suggestions that
+  are saved only on `/keep`.
+- **Tasks, reminders and a daily briefing** — plain-English tasks, a
+  deterministic date parser, "what next" ranking, and desktop reminders
+  (also when the chat is closed, via a systemd user timer).
+- **Laptop control** — open apps, folders, files and websites, find
+  files, system and GPU status, volume, screen lock, and user-approved
+  scripts, with the safety rules enforced in code.
+- **Chat window** — the same assistant in a local browser window
+  (standard-library HTTP server, 127.0.0.1 only).
+- **Screen helper** — an always-on-top GTK bubble and a keyboard
+  shortcut; one screenshot only when the user asks, answered by a local
+  vision model, with the image never stored.
+- **Remote GPU (optional)** — the model can run on a GPU machine over an
+  SSH tunnel while all data stays on the laptop.
 
 See [Development History](#development-history) below for how this was
 built in phases, and `docs/architecture.md` for the full architecture
@@ -94,6 +115,23 @@ you> /memory list
 #    saying "Remember that ..." writes to long-term memory
 ```
 
+**Tasks and reminders in plain English** (see [Tasks](#tasks-reminders-and-the-daily-briefing)):
+```
+you> remind me at 5 pm to email my supervisor
+assistant> Reminder set: #4 Email my supervisor (reminder today at 5 pm).
+you> what should I do now?
+# -> ranked by code (overdue, due today, high priority, due soon), no model call
+```
+
+**Laptop actions** (see [Laptop control](#laptop-control)):
+```
+you> open my downloads folder
+you> is the GPU busy?
+you> run backup
+assistant> Should I run the script "backup" (bash ~/bin/backup.sh)? Reply yes or no.
+# -> scripts come only from the user's own list, and run only after a code-checked "yes"
+```
+
 **Deterministic identity/relationship resolution** (V1.2, verified live against the real model):
 ```
 you> /memory add My name is Arjun.
@@ -111,21 +149,30 @@ assistant> I don't have information about XYZ123. ...
 ## Stack
 
 - Python 3.13 (any 3.10+ should work)
-- [Ollama](https://ollama.com) running locally, serving a small local
-  instruct model
+- [Ollama](https://ollama.com) serving a local instruct model:
+  `qwen2.5:3b-instruct` by default (CPU), `qwen2.5:7b-instruct` on a GPU
+- `qwen2.5vl:7b` (Ollama) as the optional vision model for the screen helper
 - `sentence-transformers` + `faiss-cpu` + `pypdf` for local RAG (see below)
 - `requests` for HTTP calls (Ollama, DuckDuckGo)
 - `pytest` for unit tests
-- Standard library only for tools/memory/logging: `ast`, `csv`, `json`,
-  `statistics`, `sqlite3`
+- Standard library only for tools/memory/logging/tasks and the chat
+  window: `ast`, `csv`, `json`, `statistics`, `sqlite3`, `http.server`
+- Screen bubble: GTK 3 through PyGObject (system Python), the
+  `xdg-desktop-portal` screenshot API over D-Bus, GNOME custom shortcuts
+  (`gsettings`)
+- Desktop integration: `gtk-launch`, `xdg-open`, `wpctl`, `loginctl`,
+  `notify-send`, SSH + `nvidia-smi`, and a systemd user timer for reminders
 
 ## Architecture
 
 ```
+CLI / chat window / bubble -> ChatSession -> Diary, TaskStore, Laptop, notes agent
+                                          -> ScreenAssistant -> OllamaProvider (vision model, no tools)
 CLI -> Agent -> ModelRouter -> LLMProvider (interface) -> OllamaProvider -> Ollama
               -> ToolRegistry -> Tool (interface) -> PythonTool
                                                     -> FileTool
                                                     -> WebSearchTool -> WebSearchProvider (interface) -> FreeWebSearchProvider (DuckDuckGo)
+                                                    -> LaptopTool -> Laptop
               -> MemoryStore (interface) -> SQLiteMemoryStore
               -> ExecutionLogger (interface) -> SQLiteExecutionLogger
               -> ContextManager (interface) -> LocalContextManager
@@ -140,12 +187,30 @@ The Agent depends only on interfaces — `ModelRouter`, `ToolRegistry`/
 memory/log store, context-assembly strategy, or the embedding
 model/vector store means writing a new class that implements the
 relevant interface; no change to `Agent`, `ModelRouter`, or the CLI.
-Full write-up and diagrams: `docs/architecture.md`.
+The terminal, the chat window and the bubble all go through the same
+`ChatSession`, so they behave the same way. Full write-up and diagrams:
+`docs/architecture.md`.
 
 ```
 app/
-├── main.py                       # CLI: tools, memory, RAG ingestion, session resume
-├── config.py                      # env-based configuration
+├── main.py                       # ChatSession + CLI: commands, tools, memory, RAG ingestion, session resume
+├── web.py                         # chat window server (127.0.0.1), also serves the bubble
+├── web_static/index.html          # chat window page
+├── config.py                      # env-based configuration (bad values fall back with a warning)
+├── notes.py                       # read-only personal notes agent (no tools)
+├── status.py                      # deterministic answers: model, time, privacy
+├── tasks.py                       # TaskStore, date parser, "what next", daily briefing
+├── reminders.py                   # reminder check for the systemd user timer
+├── laptop.py                      # Laptop actions + LaptopTool, script confirmation
+├── screen/
+│   ├── image.py                   # PNG/JPEG checks without extra libraries
+│   ├── capture.py                 # ScreenAccess gate + xdg-desktop-portal screenshot
+│   └── ask.py                     # ScreenAssistant: screenshot + question -> vision model
+├── bubble/
+│   ├── ui.py                      # GTK 3 bubble and panel (thin)
+│   ├── controller.py              # bubble logic, no GTK
+│   ├── client.py                  # client for the chat window server (urllib)
+│   └── shortcut.py                # GNOME keyboard shortcut
 ├── core/
 │   ├── interfaces.py               # LLMProvider, Message, ModelResponse, ToolCall, ToolSpec
 │   ├── state.py                    # AgentState, AgentStatus, ToolExecutionRecord
@@ -168,7 +233,10 @@ app/
 │       └── web_search.py            # WebSearchTool + WebSearchProvider + FreeWebSearchProvider
 ├── memory/
 │   ├── base.py                     # MemoryStore interface, Session/StoredMessage/MemoryRecord
-│   └── sqlite_store.py             # SQLiteMemoryStore: sessions, messages, memories tables
+│   ├── sqlite_store.py             # SQLiteMemoryStore: sessions, messages, memories tables
+│   ├── classifier.py               # memory type classification (identity, relationship, ...)
+│   ├── identity.py                 # deterministic identity/relationship answers
+│   └── diary.py                    # Diary: chat summaries, suggestions, search
 ├── logs/
 │   ├── base.py                     # ExecutionLogger interface, AgentRunRecord/ToolExecutionLogRecord
 │   └── sqlite_logger.py            # SQLiteExecutionLogger: agent_runs, tool_executions tables
@@ -220,6 +288,11 @@ scripts/
    ```
    If your machine has less RAM or you want faster responses, any small
    Ollama instruct model will work — just set `OLLAMA_MODEL` accordingly.
+   With a GPU, `qwen2.5:7b-instruct` gives noticeably better answers.
+   For the optional screen helper, also pull a vision model:
+   ```
+   ollama pull qwen2.5vl:7b
+   ```
 
 3. **Install Python dependencies.** RAG pulls in `sentence-transformers`,
    which depends on `torch`. **Install the CPU-only torch wheel first**,
@@ -239,6 +312,15 @@ scripts/
    ```
    cp .env.example .env
    # edit .env if your Ollama host/model differ from the defaults
+   ```
+   Optional settings: `NOTES_DIR` (personal notes folder), `GPU_HOST`
+   (SSH name of a GPU machine for GPU status), `VISION_MODEL` (turns the
+   screen helper on).
+
+5. **For the screen bubble only** (GNOME on Linux): the system Python
+   needs GTK 3 (preinstalled on Ubuntu):
+   ```
+   sudo apt install python3-gi gir1.2-gtk-3.0
    ```
 
 ## Run
@@ -268,6 +350,14 @@ minutes after the window is closed. Only one copy of the assistant runs
 at a time (terminal or window), because two writers could corrupt the
 FAISS index.
 
+### Screen bubble and reminders
+
+```
+/usr/bin/python3 -m app.bubble                    # the bubble (talks to the chat window server above)
+/usr/bin/python3 -m app.bubble.shortcut '<Super>j'   # set the GNOME keyboard shortcut
+.venv/bin/python -m app.reminders --install       # reminders even when the chat is closed
+```
+
 ## Test
 
 ```
@@ -275,7 +365,11 @@ FAISS index.
 ```
 
 Unit tests mock all HTTP calls and use a fake embedding provider — they
-do not require Ollama or network. One test loads the real embedding
+do not require Ollama or network. Anything that would act on the real
+computer (opening apps, volume, screen lock, scripts, screenshots, the
+screenshot portal, GNOME settings) is replaced by fakes, and the real
+entry points fail if a test reaches them. The bubble's GTK windows were
+checked on a headless broadway display with a fake server. One test loads the real embedding
 model to prove `LocalEmbeddingProvider` genuinely works (~10-15s,
 accepted as the one deliberately real test in the suite).
 
@@ -307,6 +401,10 @@ on the 8-core CPU to ~100 tokens/s on an RTX 2080 Ti (11 GB).
   sandboxed to `data/documents/` (absolute paths and `..` traversal are
   rejected). No PDF support here specifically — RAG's `PDFLoader` (below)
   handles PDFs for retrieval, a different capability. See `docs/security.md` §2.
+- **`laptop`** — one tool with an `action` field for computer requests
+  (open, search a site, find files, system/GPU status, volume, lock,
+  scripts). Offered only when the request is about the computer; see
+  [Laptop control](#laptop-control).
 - **`web_search`** — **experimental**, backed by DuckDuckGo's free,
   key-less Instant Answer API. Verified live: reliable for well-known
   encyclopedic topics, returns zero results for most current-events
@@ -377,6 +475,10 @@ left off" without retelling the story. A question about the past ("what
 did we decide last week about…") also searches older entries and
 messages. Code: `app/memory/diary.py`.
 
+If a chat ended while the model couldn't be reached, its entry is written
+at the next start on a background thread, so the chat opens right away;
+`/exit` and `/new` wait for that run, so nothing is summarised twice.
+
 The same pass suggests facts worth keeping ("My thesis deadline is 15
 March."). They only become long-term memories after `/keep`; `/dismiss`
 drops them. Other commands: `/diary`, `/diary now`, `/diary delete <id>`,
@@ -421,8 +523,8 @@ it is told it can't add or finish tasks itself.
   Friday" counts from when you said it, not from when the diary was
   written.
 - **Reminders** pop up as desktop notifications while the chat or window
-  is open. To get them when it's closed too, run `jarvis reminders on`
-  (or `python -m app.reminders --install`): a systemd user timer runs a
+  is open. To get them when it's closed too, run
+  `python -m app.reminders --install`: a systemd user timer runs a
   small check every minute. It doesn't load the model. Each reminder is
   claimed in the database before it's shown, so it never appears twice.
 
@@ -476,8 +578,9 @@ shortcut (or "Look at my screen") and Jarvis takes one screenshot and
 answers questions about it with a local vision model (`qwen2.5vl:7b`).
 
 ```
-jarvis bubble                         # start the bubble
-jarvis bubble shortcut '<Super>j'     # the keyboard shortcut (GNOME)
+/usr/bin/python3 -m app.bubble                       # start the bubble
+/usr/bin/python3 -m app.bubble.shortcut '<Super>j'   # the keyboard shortcut (GNOME)
+/usr/bin/python3 -m app.bubble.shortcut off          # remove it
 ```
 
 How it fits together:
@@ -688,14 +791,20 @@ done this phase (see `docs/evaluation.md`). Long-term memory retrieval
 (as opposed to RAG document retrieval, which is now embedding-based)
 still has no embeddings/vector search, no automatic memory extraction,
 and can false-positive on common words (see `docs/architecture.md`).
-Conversation history outside the context window is dropped, not
-summarized. RAG has no total-index-size bound and no vector deletion on
+Conversation history outside the context window is no longer simply
+lost: the diary summarises each chat, but diary search is keyword-based,
+not semantic. RAG has no total-index-size bound and no vector deletion on
 document update (old vectors stay in FAISS but are excluded from
 retrieval via a metadata filter — see `docs/security.md` §13). See
 `docs/architecture.md`'s Known limitations for the full honest detail,
 including real examples — for both memory and RAG — of this project's
 small local model not always using context it was correctly given, even
 with `ContextManager` in place.
+
+Planned next: a planner + checker for hard questions, streaming replies,
+voice (wake word, faster-whisper, Piper), phone integration through KDE
+Connect, Gmail and calendar summaries, and better web search (Brave
+Search API with DuckDuckGo as a backup).
 
 ## Development History
 
@@ -723,3 +832,16 @@ verified capability on top of the last:
   high-confidence identity/relationship questions are answered directly
   from that structure instead of asking the model to infer them from
   prose, fixing a reproduced identity-confusion failure.
+- **Personal notes** — a read-only notes agent with no tools, plus fixes
+  for running the 7B model.
+- **Chat window and remote GPU** — a local browser chat window,
+  single-instance locking, and running the model on a GPU machine over an
+  SSH tunnel (~6.8 → ~100 tokens/s).
+- **Diary** — memory that grows: chat summaries as background, with
+  suggested facts and tasks saved only on `/keep`.
+- **Tasks and reminders** — deterministic tasks, dates, ranking, daily
+  briefing and desktop reminders.
+- **Laptop control** — laptop actions with code-enforced safety rules, plus
+  fixes for dropped tool calls and claimed-but-not-done actions.
+- **Screen helper** — the always-on-top bubble and shortcut, capture only
+  on request, a local vision model, and images never stored.
